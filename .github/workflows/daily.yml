@@ -1,0 +1,31 @@
+# Daily feature pipeline (editorial B2): store today's forecast, then ingest and freeze.
+#
+# A row is frozen only when yesterday's observation AND today's forecast snapshot are
+# both stored, so the two steps must run in this order; `needs:` guarantees it. Two
+# separate cron workflows had nothing that ordered them.
+# Yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed probe),
+# and GitHub often starts scheduled runs late, so this runs every hour from 06:00 to 12:00.
+# Extra runs do no harm: forecasts are never overwritten and a row is frozen only once.
+name: daily
+
+on:
+  schedule:
+    - cron: "0 6-12 * * *"   # UTC, every hour 06:00..12:00
+  workflow_dispatch:
+
+jobs:
+  forecast-snapshot:
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      command: forecast-snapshot
+    secrets: inherit
+
+  ingest:
+    needs: forecast-snapshot
+    # Run even if the snapshot failed: new observations are still worth storing.
+    # Without today's forecast the row is just not frozen yet; a later run freezes it.
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      command: ingest
+    secrets: inherit

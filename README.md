@@ -1,5 +1,9 @@
 # Soil Moisture Forecasting (COSMOS-UK)
 
+[![daily](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml)
+[![train](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml)
+[![ci](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml)
+
 > Live dashboard: _coming in MS4_ · Video pitch: _coming in MS4_
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
@@ -29,7 +33,7 @@ Requires [uv](https://docs.astral.sh/uv/), a GCS bucket with a service-account k
 ```bash
 git clone https://github.com/sky150/soil-moisture-forecasting-uk.git
 cd soil-moisture-forecasting-uk
-uv sync                      # exact versions from uv.lock
+uv sync                      # exact versions from uv.lock (add --group notebook for notebook/)
 cp .env.example .env         # set STORAGE_URI (gs://...) and GOOGLE_APPLICATION_CREDENTIALS
 
 uv run python -m features backfill             # COSMOS 2014-01-01 .. yesterday (~10 s)
@@ -87,7 +91,7 @@ Neither API needs a key (Open-Meteo is free for non-commercial use up to 10,000 
   features/v1/<station>/snapshot_date=<D>/features.parquet   the feature store, one snapshot per day
   features/latest.json                                 points to the newest snapshot (path, sha256)
   issued/v1/<station>/target_date=<d>.parquet          inference row frozen on the issue day
-  logs/feed_probe.jsonl                                arrival-time probe (temporary)
+  logs/feed_probe.jsonl                                arrival-time probe (MS2, workflow removed)
 ```
 
 All features are defined once in [`src/common/features.py`](src/common/features.py)
@@ -127,16 +131,23 @@ live, as-issued forecasts exist only from the day the `forecast-snapshot` job st
 | Workflow | When (UTC) | What |
 |---|---|---|
 | `ci.yml` | push, pull request | `uv sync --frozen`, `pytest`, `docker build` |
-| `forecast_snapshot.yml` | 05:15, 17:15 | store the live forecast as issued |
-| `ingest.yml` | 07:30, 19:30 (early guess) | re-fetch last 7 days, upsert, rebuild features |
-| `feed_probe.yml` | hourly | is yesterday's record published yet? (temporary) |
+| `daily.yml` | hourly 06:00–12:00 | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
+| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot, champion policy, DagsHub MLflow |
 | `backfill.yml` | manual | full history + archived forecasts |
+
+Why hourly from 06:00 to 12:00: yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed
+probe), and GitHub often starts scheduled runs late. A row is frozen only once and forecasts are never overwritten,
+so the extra runs change nothing.
 
 All pipeline jobs run inside the Docker image through one reusable workflow (`_pipeline.yml`) and share one
 concurrency group, so two jobs never write at the same time.
 
 Storage in Actions: the repository variable `STORAGE_URI` must be `gs://<bucket>/soil-moisture` (jobs fail with a clear
 message otherwise), and the secret `GCP_SA_KEY` holds a service-account JSON with Storage Object Admin on the bucket.
+
+MLflow in Actions (training only): repository variables `MLFLOW_TRACKING_URI` (`https://dagshub.com/<user>/<repo>.mlflow`)
+and `MLFLOW_TRACKING_USERNAME`, secret `MLFLOW_TRACKING_PASSWORD` (DagsHub token). The training job fails if the URI is
+not set, because a run would otherwise go to a local file inside the container and be lost.
 
 ## Status
 

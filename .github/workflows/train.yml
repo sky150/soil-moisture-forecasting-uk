@@ -1,0 +1,24 @@
+# Training pipeline: newest finished-day snapshot -> all variants -> champion policy.
+# Runs and the registry are on DagsHub MLflow (repository variables MLFLOW_TRACKING_URI,
+# MLFLOW_TRACKING_USERNAME and the secret MLFLOW_TRACKING_PASSWORD).
+# Weekly: one more week of labels changes little at one row per day; manual for anything else.
+name: train
+
+on:
+  schedule:
+    - cron: "0 14 * * 1"     # Monday 14:00 UTC, after the daily runs
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Snapshot date YYYY-MM-DD (empty = newest snapshot of a finished day)"
+        required: false
+        default: ""
+
+jobs:
+  train:
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      module: training
+      command: train
+      args: ${{ inputs.snapshot && format('--snapshot {0}', inputs.snapshot) || '' }}
+    secrets: inherit

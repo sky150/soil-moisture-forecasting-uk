@@ -2574,7 +2574,6 @@ dependencies = [
     { name = "fsspec" },
     { name = "gcsfs" },
     { name = "lightgbm" },
-    { name = "matplotlib" },
     { name = "mlflow" },
     { name = "numpy" },
     { name = "pandas" },
@@ -2589,13 +2588,15 @@ dependencies = [
 dev = [
     { name = "pytest" },
 ]
+notebook = [
+    { name = "matplotlib" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fsspec" },
     { name = "gcsfs" },
     { name = "lightgbm", specifier = ">=4.7.0" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mlflow", specifier = ">=3.18.0" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "pandas", specifier = ">=3.1.0" },
@@ -2608,6 +2609,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest" }]
+notebook = [{ name = "matplotlib", specifier = ">=3.11.2" }]
 
 [[package]]
 name = "sqlalchemy"
