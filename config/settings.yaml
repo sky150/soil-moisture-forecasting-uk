@@ -13,7 +13,7 @@ cosmos:
   base_url: https://cosmos-api.ceh.ac.uk
   collection: 1D                  # daily data; 30M is the 30-minute collection
   parameters: [cosmos_vwc, precip, ta, rh, stp_tsoil20]
-  backfill_start: 2023-01-01      # BALRD goes back to 2014; an earlier start is possible
+  backfill_start: 2014-01-01      # first BALRD observation is 2014-05-16; 2013 returns HTTP 500
   refetch_days: 7                 # every ingest re-fetches this many days (provider corrections)
 
 openmeteo:
@@ -36,7 +36,7 @@ ranges:
 training:
   # Windows by target date (README: model selection rule). The test window is never
   # used to choose or tune a model; its MAE is only logged for the promoted champion.
-  train_start: 2023-01-01
+  train_start: 2014-01-01
   train_end: 2024-12-31
   val_start: 2025-01-01
   val_end: 2025-12-31

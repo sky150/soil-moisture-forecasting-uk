@@ -32,7 +32,7 @@ cd soil-moisture-forecasting-uk
 uv sync                      # exact versions from uv.lock
 cp .env.example .env         # set STORAGE_URI (gs://...) and GOOGLE_APPLICATION_CREDENTIALS
 
-uv run python -m features backfill             # COSMOS 2023-01-01 .. yesterday (~5 s)
+uv run python -m features backfill             # COSMOS 2014-01-01 .. yesterday (~10 s)
 uv run python -m features forecast-backfill    # archived rain forecasts
 uv run python -m features forecast-snapshot    # today's live forecast
 uv run python -m features build-features       # rebuild the feature table
@@ -107,7 +107,7 @@ and used by the feature, training and inference pipelines (no training–serving
 | `cosmos_vwc` | label `obs(d)`, NaN until observed; `is_labelled` marks rows with a label |
 | `inference_ok` | False when `obs(L)` is missing (no forecast issued) |
 
-Split by target date (used in MS3): train 2023–2024, validation 2025, test 2026-01-01 to 2026-10-01, then live
+Split by target date (used in MS3): train 2014–2024 (first observation 2014-05-16), validation 2025, test 2026-01-01 to 2026-10-01, then live
 monitoring. **Model selection rule:** the champion is chosen only on validation data (2025 initially, later the
 latest 60 labelled days); the 2026 test window is frozen and never used for selection or tuning.
 
