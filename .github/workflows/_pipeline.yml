@@ -1,12 +1,17 @@
-# Reusable workflow: runs one feature-pipeline command inside the Docker image.
+# Reusable workflow: runs one pipeline command inside the Docker image.
 #
 # Storage is the GCS bucket named by the repository variable STORAGE_URI
 # (gs://<bucket>/soil-moisture); the service-account key is the secret GCP_SA_KEY.
+# Training also needs MLflow on DagsHub: variables MLFLOW_TRACKING_URI and
+# MLFLOW_TRACKING_USERNAME, secret MLFLOW_TRACKING_PASSWORD (the DagsHub token).
 name: _pipeline
 
 on:
   workflow_call:
     inputs:
+      module:
+        type: string
+        default: features      # python -m <module>: features or training
       command:
         type: string
         required: true
@@ -27,6 +32,9 @@ jobs:
       cancel-in-progress: false
     env:
       STORAGE_URI: ${{ vars.STORAGE_URI }}
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +43,16 @@ jobs:
           case "$STORAGE_URI" in
             gs://*) ;;
             *) echo "::error::Set the repository variable STORAGE_URI to gs://<bucket>/soil-moisture"; exit 1 ;;
+          esac
+
+      - name: Require DagsHub MLflow for training
+        # Without it MLflow would write to a local mlflow.db inside the container,
+        # which is deleted when the job ends: the run would be lost without an error.
+        if: inputs.module == 'training'
+        run: |
+          case "$MLFLOW_TRACKING_URI" in
+            https://*) ;;
+            *) echo "::error::Set the repository variable MLFLOW_TRACKING_URI to https://dagshub.com/<user>/<repo>.mlflow"; exit 1 ;;
           esac
 
       - name: Build image
@@ -47,13 +65,19 @@ jobs:
 
       - name: Run pipeline command
         env:
+          MODULE: ${{ inputs.module }}
           COMMAND: ${{ inputs.command }}
           ARGS: ${{ inputs.args }}
         # ARGS is unquoted on purpose: "--start X --end Y" must split into words.
+        # --entrypoint python + -m $MODULE: the image's default is "python -m features".
+        # GITHUB_SHA is the commit the training run records (the image has no .git).
         run: |
           # shellcheck disable=SC2086
           docker run --rm \
             -e STORAGE_URI \
             -e GOOGLE_APPLICATION_CREDENTIALS=/secrets/key.json \
             -v "$GOOGLE_APPLICATION_CREDENTIALS:/secrets/key.json:ro" \
-            soil-pipeline "$COMMAND" $ARGS
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -e GITHUB_SHA \
+            --entrypoint python \
+            soil-pipeline -m "$MODULE" "$COMMAND" $ARGS

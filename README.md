@@ -1,5 +1,9 @@
 # Soil Moisture Forecasting (COSMOS-UK)
 
+[![daily](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml)
+[![train](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml)
+[![ci](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml)
+
 > Live dashboard: _coming in MS4_ · Video pitch: _coming in MS4_
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
@@ -29,10 +33,10 @@ Requires [uv](https://docs.astral.sh/uv/), a GCS bucket with a service-account k
 ```bash
 git clone https://github.com/sky150/soil-moisture-forecasting-uk.git
 cd soil-moisture-forecasting-uk
-uv sync                      # exact versions from uv.lock
+uv sync                      # exact versions from uv.lock (add --group notebook for notebook/)
 cp .env.example .env         # set STORAGE_URI (gs://...) and GOOGLE_APPLICATION_CREDENTIALS
 
-uv run python -m features backfill             # COSMOS 2023-01-01 .. yesterday (~5 s)
+uv run python -m features backfill             # COSMOS 2014-01-01 .. yesterday (~10 s)
 uv run python -m features forecast-backfill    # archived rain forecasts
 uv run python -m features forecast-snapshot    # today's live forecast
 uv run python -m features build-features       # rebuild the feature table
@@ -52,14 +56,23 @@ docker run --rm --env-file .env -e GOOGLE_APPLICATION_CREDENTIALS=/secrets/key.j
   -v "$GOOGLE_APPLICATION_CREDENTIALS:/secrets/key.json:ro" soil-pipeline ingest
 ```
 
-Read the features (this is what the training pipeline will do):
+Read the features (this is what the training pipeline does). Each rebuild is saved as a dated snapshot;
+pin one so a run can be repeated on the same data:
 
 ```python
-import pandas as pd
+from datetime import date
+from common.config import load_config
 from common.features import FEATURE_COLUMNS, LABEL
-df = pd.read_parquet("gs://<bucket>/soil-moisture/features/v1/BALRD/features.parquet")
-train = df[df.is_labelled & (df.index < "2025-01-01")]
+from common.storage import Storage
+from common.store import FeatureStore
+
+cfg = load_config()
+fs = FeatureStore(Storage(cfg.storage_uri), cfg.station.id, cfg.features.version)
+snap = fs.read_features(date(2026, 11, 22))   # no date: the snapshot latest.json points to
+rows = snap.training_rows()                    # is_labelled & inference_ok
+train = rows[rows.index < "2025-01-01"]
 X, y = train[FEATURE_COLUMNS], train[LABEL]
+print(snap.path, snap.sha256)                  # record these with the model
 ```
 
 ## Data and features
@@ -73,12 +86,12 @@ Neither API needs a key (Open-Meteo is free for non-commercial use up to 10,000 
   raw/cosmos/<station>/<year>/fetched_at=<ts>.json     API responses, never modified
   raw/openmeteo/<station>/issued_at=<ts>.json          live forecast as issued
   raw/openmeteo/<station>/archive/...                  archived forecasts
-  clean/<station>/observations.parquet                 one row per date, newest fetch wins
+  clean/<station>/observations.parquet                 one row per date, newest non-empty fetch wins
   clean/<station>/forecasts.parquet                    one row per date, first value wins
-  features/v1/<station>/features.parquet               the feature store
-  features/latest.json                                 current version + update time
+  features/v1/<station>/snapshot_date=<D>/features.parquet   the feature store, one snapshot per day
+  features/latest.json                                 points to the newest snapshot (path, sha256)
   issued/v1/<station>/target_date=<d>.parquet          inference row frozen on the issue day
-  logs/feed_probe.jsonl                                arrival-time probe (temporary)
+  logs/feed_probe.jsonl                                arrival-time probe (MS2, workflow removed)
 ```
 
 All features are defined once in [`src/common/features.py`](src/common/features.py)
@@ -98,7 +111,7 @@ and used by the feature, training and inference pipelines (no training–serving
 | `cosmos_vwc` | label `obs(d)`, NaN until observed; `is_labelled` marks rows with a label |
 | `inference_ok` | False when `obs(L)` is missing (no forecast issued) |
 
-Split by target date (used in MS3): train 2023–2024, validation 2025, test 2026-01-01 to 2026-10-01, then live
+Split by target date (used in MS3): train 2014–2024 (first observation 2014-05-16), validation 2025, test 2026-01-01 to 2026-10-01, then live
 monitoring. **Model selection rule:** the champion is chosen only on validation data (2025 initially, later the
 latest 60 labelled days); the 2026 test window is frozen and never used for selection or tuning.
 
@@ -109,7 +122,7 @@ NaN (rolling windows need every day). If `obs(L)` itself is missing, no forecast
 **Archived forecasts, and their limits.** For past dates we use Open-Meteo's *Previous Runs* API, which returns what
 the forecast said 1 or 2 days before each hour. That is the information that existed at issue time, unlike the
 "Historical Forecast" API, which joins the first hours of each model run and is close to observed rain.
-Limits: archive data for BALRD starts around March 2024, so 2023 and early 2024 rows have no forecast features (NaN).
+Limits: archive data for BALRD starts on 2024-02-05, so 2023 and early 2024 rows have no forecast features (NaN).
 Archived values are reconstructed by Open-Meteo and may differ slightly from what an app showed on the day. Truly
 live, as-issued forecasts exist only from the day the `forecast-snapshot` job started (2026-10-30).
 
@@ -118,16 +131,23 @@ live, as-issued forecasts exist only from the day the `forecast-snapshot` job st
 | Workflow | When (UTC) | What |
 |---|---|---|
 | `ci.yml` | push, pull request | `uv sync --frozen`, `pytest`, `docker build` |
-| `forecast_snapshot.yml` | 05:15, 17:15 | store the live forecast as issued |
-| `ingest.yml` | 07:30, 19:30 (early guess) | re-fetch last 7 days, upsert, rebuild features |
-| `feed_probe.yml` | hourly | is yesterday's record published yet? (temporary) |
+| `daily.yml` | hourly 06:00–12:00 | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
+| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot, champion policy, DagsHub MLflow |
 | `backfill.yml` | manual | full history + archived forecasts |
+
+Why hourly from 06:00 to 12:00: yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed
+probe), and GitHub often starts scheduled runs late. A row is frozen only once and forecasts are never overwritten,
+so the extra runs change nothing.
 
 All pipeline jobs run inside the Docker image through one reusable workflow (`_pipeline.yml`) and share one
 concurrency group, so two jobs never write at the same time.
 
 Storage in Actions: the repository variable `STORAGE_URI` must be `gs://<bucket>/soil-moisture` (jobs fail with a clear
 message otherwise), and the secret `GCP_SA_KEY` holds a service-account JSON with Storage Object Admin on the bucket.
+
+MLflow in Actions (training only): repository variables `MLFLOW_TRACKING_URI` (`https://dagshub.com/<user>/<repo>.mlflow`)
+and `MLFLOW_TRACKING_USERNAME`, secret `MLFLOW_TRACKING_PASSWORD` (DagsHub token). The training job fails if the URI is
+not set, because a run would otherwise go to a local file inside the container and be lost.
 
 ## Status
 
