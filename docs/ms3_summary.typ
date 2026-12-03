@@ -42,7 +42,7 @@ Only the editorial points are answered here; they include the reviewer findings 
 + *E1 - Make the feature table readable as it was on a given day* - *Changed*
   Each run creates a dated path `features/v1/BALRD/snapshot_date=2026-12-03/features.parquet`. `features/latest.json` points to the newest one with its sha256, and training reads a pinned snapshot and logs its date, path and sha256 in MLflow (commit `062faa4`).
 
-+ *B1 - Half of the training rows have no rain forecast* - *Changed*
++ *B1 - Half of the training rows have no rain forecast (also A2)* - *Changed*
   The archive for the rain forecast from Open-Meteo starts at 2024-02-05. Therefore most of the training data doesn't have `precip_fc_*` features. First experiment:
   - `lgbm_no_fc`: Model with no forecasting; only COSMOS data (12 features), 729 rows (3829 rows from 2014)
   - `lgbm_with_fc`: Model with forecasting; COSMOS + Open-Meteo (15 features), 331 rows
