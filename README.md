@@ -8,8 +8,9 @@
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
 [COSMOS-UK](https://cosmos.ceh.ac.uk/) network, Balruddery (`BALRD`, Scotland). It ingests soil and weather
-observations every day, stores engineered features in a versioned Parquet feature store, and (in later
-milestones) retrains a LightGBM model and shows forecasts next to the measurements that arrive afterwards.
+observations every day, stores engineered features in a versioned Parquet feature store, and retrains a
+LightGBM model every week (MLflow on DagsHub, best model registered as `champion`). Showing forecasts next to the
+measurements that arrive afterwards follows in MS4.
 
 **Prediction target:** the daily mean volumetric water content `cosmos_vwc` (%).
 
@@ -40,6 +41,8 @@ uv run python -m features backfill             # COSMOS 2014-01-01 .. yesterday 
 uv run python -m features forecast-backfill    # archived rain forecasts
 uv run python -m features forecast-snapshot    # today's live forecast
 uv run python -m features build-features       # rebuild the feature table
+uv run python -m training train                # train on the newest finished-day snapshot
+uv run python -m training train --snapshot 2026-11-29   # or pin a snapshot
 uv run pytest                                  # tests, no network needed
 ```
 
@@ -153,5 +156,5 @@ not set, because a run would otherwise go to a local file inside the container a
 
 - [x] MS1 proposal ([docs/proposal.pdf](docs/proposal.pdf))
 - [x] MS2 feature pipeline (this README, [docs/ms2_summary.pdf](docs/ms2_summary.pdf))
-- [ ] MS3 training pipeline (LightGBM, MLflow on DagsHub)
+- [x] MS3 training pipeline (LightGBM, MLflow on DagsHub, [docs/ms3_summary.pdf](docs/ms3_summary.pdf))
 - [ ] MS4 inference pipeline and Streamlit dashboard
