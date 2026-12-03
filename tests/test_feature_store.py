@@ -72,3 +72,11 @@ def test_training_uses_the_newest_finished_day_not_today(fs):
     assert last_completed_snapshot(fs, today=date(2026, 11, 30)) == DAY2
     with pytest.raises(SnapshotNotFound):
         last_completed_snapshot(fs, today=DAY1)
+
+
+def test_raw_cosmos_fetches_come_back_oldest_first(fs):
+    fs.write_raw_cosmos(2026, "20261101T080000Z", {"n": 2})
+    fs.write_raw_cosmos(2026, "20261031T080000Z", {"n": 1})
+    fs.write_raw_cosmos(2025, "20261031T080000Z", {"n": 0})  # other year: not included
+    assert fs.read_raw_cosmos(2026) == [("20261031T080000Z", {"n": 1}), ("20261101T080000Z", {"n": 2})]
+    assert fs.read_raw_cosmos(2014) == []
