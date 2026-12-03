@@ -82,6 +82,11 @@ class FeatureStore:
     def write_raw_cosmos(self, year: int, stamp: str, js: object) -> None:
         self.storage.write_json(f"raw/cosmos/{self.station}/{year}/fetched_at={stamp}.json", js)
 
+    def read_raw_cosmos(self, year: int) -> list[tuple[str, object]]:
+        """Every stored COSMOS fetch for `year` as (fetched_at, json), oldest first (editorial A1)."""
+        paths = sorted(p for p in self.storage.list(f"raw/cosmos/{self.station}/{year}") if "fetched_at=" in p)
+        return [(p.split("fetched_at=", 1)[1].removesuffix(".json"), self.storage.read_json(p)) for p in paths]
+
     def write_raw_forecast(self, stamp: str, js: object) -> None:
         self.storage.write_json(f"raw/openmeteo/{self.station}/issued_at={stamp}.json", js)
 

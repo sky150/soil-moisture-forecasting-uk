@@ -44,6 +44,28 @@ def test_upsert_is_idempotent_and_newest_wins():
     assert len(once) == 3
 
 
+def test_empty_api_value_keeps_the_stored_one(caplog):
+    # Reviewer B's example (B3): the API returns null for one re-fetched day.
+    days = pd.date_range("2026-10-25", periods=7, name="date")
+    old = pd.DataFrame({"cosmos_vwc": [40, 41, 42, 43, 44, 45, 46.0]}, index=days)
+    new = old.copy()
+    new.iloc[4] = np.nan
+    out = clean.upsert(old, new)
+    assert out.iloc[4, 0] == 44.0  # was NaN before the fix
+    assert "kept the stored value" in caplog.text and "2026-10-29" in caplog.text
+
+
+def test_column_dropped_from_the_fetch_keeps_the_stored_values():
+    # All 7 re-fetched days empty -> validate drops the column; the stored values must stay.
+    days = pd.date_range("2026-10-25", periods=7, name="date")
+    old = pd.DataFrame({"cosmos_vwc": [40.0] * 7, "precip": [1.0] * 7}, index=days)
+    new = old[["cosmos_vwc"]] + 1  # "precip" missing entirely, cosmos_vwc corrected
+    out = clean.upsert(old, new)
+    assert list(out.columns) == ["cosmos_vwc", "precip"]
+    assert (out["precip"] == 1.0).all()
+    assert (out["cosmos_vwc"] == 41.0).all()  # corrections still win
+
+
 def test_forecast_upsert_keeps_first_value():
     old = frame([("2025-01-02", {"precip_fc_day1": np.nan, "precip_fc_day2": 4.0, "fc_source": "live"})])
     new = frame([("2025-01-02", {"precip_fc_day1": 1.0, "precip_fc_day2": 9.0, "fc_source": "archive"})])
