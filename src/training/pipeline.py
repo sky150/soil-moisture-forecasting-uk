@@ -10,6 +10,12 @@ Two splits (config `training.split`, or --split):
 - fixed:  the MS3 windows, to reproduce the MS3 result. Evaluation only: the registry is
   neither read nor changed, because a champion trained on newer data may have seen the
   fixed validation window.
+
+Only a run inside GitHub Actions registers a champion (editorial B3), so every champion
+comes from a pushed commit and has a run to point to. A local run trains, scores and
+logs the decision, but leaves the registry unchanged. Resetting the champion is a
+deliberate step with a reason (--reset-champion, or reset_reason in train.yml), logged
+on the run and on the registered model.
 """
 from __future__ import annotations
 
@@ -46,6 +52,18 @@ def git_sha() -> str:
         return "unknown"
 
 
+def in_github_actions() -> bool:
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def github_run_url() -> str:
+    """Link to the Actions run that trains, or "" outside Actions (editorial E4)."""
+    if not (run_id := os.environ.get("GITHUB_RUN_ID")):
+        return ""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{run_id}"
+
+
 def last_completed_snapshot(fs: FeatureStore, today: date) -> date:
     """Newest snapshot of a day that is over. Today's can still change (several runs a day)."""
     done = [d for d in fs.list_snapshot_dates() if d < today]
@@ -62,14 +80,19 @@ def split_dates(t: Training, rows: pd.DataFrame, mode: SplitMode) -> SplitDates:
 
 
 def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
-          reference_date: date | None = None, split_mode: SplitMode | None = None) -> ChampionDecision:
+          reference_date: date | None = None, split_mode: SplitMode | None = None,
+          reset_reason: str | None = None) -> ChampionDecision:
     today = reference_date or datetime.now(timezone.utc).date()
+    t = cfg.training
+    mode = split_mode or t.split
+    can_register = in_github_actions()
+    if reset_reason and (mode == "fixed" or not can_register):
+        raise ValueError("Resetting the champion needs the moving split inside GitHub Actions (train.yml, "
+                         "reset_reason): only a run from a pushed commit may change the registry")
     snap = fs.read_features(snapshot_date or last_completed_snapshot(fs, today))
     if "precip_gap_obs" not in snap.features:
         raise SnapshotNotFound(f"{snap.path} was built before precip_gap_obs existed; run build-features")
 
-    t = cfg.training
-    mode = split_mode or t.split
     rows = snap.training_rows()
     dates = split_dates(t, rows, mode)
     split = split_by_target_date(rows, dates)
@@ -86,7 +109,7 @@ def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
         tracker.log_params({
             "snapshot_date": snap.snapshot_date.isoformat(), "snapshot_path": snap.path,
             "snapshot_sha256": snap.sha256, "feature_version": fs.version, "station": fs.station,
-            "git_sha": git_sha(), "split": mode, "experiment": t.experiment, "model_name": t.model_name,
+            "git_sha": git_sha(), "github_run_url": github_run_url(), "split": mode, "experiment": t.experiment, "model_name": t.model_name,
             **{k: v.isoformat() for k, v in vars(dates).items()},
             "n_train": len(split.train), "n_val": len(val), "n_test": len(test),
         })
@@ -109,6 +132,12 @@ def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
             log.info("%-21s train from %s (n=%d): val MAE %.4f, rainy-gap MAE %s (n=%d)", v.name,
                      train_rows.index.min().date(), len(train_rows), scores.mae,
                      "-" if scores.mae_rain_gap is None else f"{scores.mae_rain_gap:.4f}", scores.n_rain_gap)
+
+        if reset_reason:
+            previous = tracker.reset_champion(f"{today} {github_run_url()} commit {git_sha()}: {reset_reason}")
+            tracker.set_tags({"champion_reset.reason": reset_reason,
+                              "champion_reset.previous_version": previous or "none"})
+            log.warning("Champion reset (previous version %s): %s", previous or "none", reset_reason)
 
         current = champ = None
         if mode == "moving" and (champ := tracker.champion()) is not None:
@@ -134,17 +163,19 @@ def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
         if champ is not None:
             test_scores("current_champion_test", models.predict_booster(champ.model, test))
 
-        if mode == "fixed":
+        if mode == "fixed" or not can_register:
             if decision.candidate is not None:
                 v, model = fitted[decision.candidate]
                 test_scores("candidate_test", models.predict(v, model, test))
-            log.info("Fixed split: evaluation only, registry unchanged")
+            log.info("%s: decision logged, registry unchanged",
+                     "Fixed split" if mode == "fixed" else "Not in GitHub Actions")
         elif decision.promote:
             v, model = fitted[decision.candidate]
             s = test_scores("champion_test", models.predict(v, model, test))
             version = tracker.promote(uris[v.name], {
                 "variant": v.name, "snapshot_date": snap.snapshot_date.isoformat(),
-                "snapshot_sha256": snap.sha256, "git_sha": git_sha(), "split": mode,
+                "snapshot_sha256": snap.sha256, "git_sha": git_sha(), "github_run_url": github_run_url(),
+                "split": mode,
                 "train_end": dates.train_end.isoformat(), "val_mae": f"{decision_mae(results, v.name):.4f}",
             })
             log.info("Registered %s version %s as champion (test MAE %.4f)", t.model_name, version, s.mae)

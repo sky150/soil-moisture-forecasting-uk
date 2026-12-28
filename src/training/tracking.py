@@ -85,6 +85,28 @@ class Tracker:
         return Champion(str(version.version), version.tags.get("variant", "unknown"),
                         date.fromisoformat(train_end) if train_end else None, model)
 
+    def set_tags(self, tags: dict[str, str]) -> None:
+        mlflow.set_tags(tags)
+
+    def reset_champion(self, note: str) -> str | None:
+        """Remove the champion alias (editorial B3) and record why on the registered model.
+
+        Returns the version that had the alias, or None if there was none. The next
+        promotion then only has to beat persistence.
+        """
+        try:
+            registered = self.client.get_registered_model(self.model_name)
+        except MlflowException as e:
+            if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                return None
+            raise
+        previous = (registered.aliases or {}).get(CHAMPION)
+        if previous is None:
+            return None
+        self.client.delete_registered_model_alias(self.model_name, CHAMPION)
+        self.client.set_registered_model_tag(self.model_name, "champion_reset", note)
+        return str(previous)
+
     def promote(self, model_uri: str, tags: dict[str, str]) -> str:
         """Register the model and move the champion alias to it. Returns the new version."""
         version = mlflow.register_model(model_uri, self.model_name, tags=tags)

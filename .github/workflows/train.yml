@@ -19,6 +19,10 @@ on:
         type: choice
         options: [moving, fixed]
         default: moving
+      reset_reason:
+        description: "Remove the champion alias first and log this reason (editorial B3). Empty = no reset"
+        required: false
+        default: ""
 
 jobs:
   train:
@@ -26,6 +30,7 @@ jobs:
     with:
       module: training
       command: train
+      reset_reason: ${{ inputs.reset_reason || '' }}
       args: >-
         ${{ inputs.snapshot && format('--snapshot {0}', inputs.snapshot) || '' }}
         ${{ inputs.split && format('--split {0}', inputs.split) || '' }}

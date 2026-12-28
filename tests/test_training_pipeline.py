@@ -49,6 +49,9 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'mlflow.db'}")
     monkeypatch.setenv("MLFLOW_DISABLE_AGENT_HINT", "1")
     monkeypatch.setenv("GITHUB_SHA", "abc1234")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")  # only a run in Actions may register (B3)
+    monkeypatch.setenv("GITHUB_RUN_ID", "42")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     cfg = load_config(Path(__file__).parents[1] / "config" / "settings.yaml")
     fs = FeatureStore(Storage(cfg.storage_uri), cfg.station.id, cfg.features.version)
     fs.write_features(synthetic_features(), SNAPSHOT, {})
@@ -71,6 +74,8 @@ def test_train_promotes_records_the_snapshot_and_keeps_the_champion_on_retrain(s
     parent = client.get_run(parent.data.tags["mlflow.parentRunId"])
     assert parent.data.params["snapshot_sha256"] == sha
     assert parent.data.params["git_sha"] == "abc1234"
+    assert parent.data.params["github_run_url"] == "https://github.com/owner/repo/actions/runs/42"
+    assert champion.tags["github_run_url"] == "https://github.com/owner/repo/actions/runs/42"
     assert parent.data.tags["decision.promote"] == "True"
     assert "champion_test_mae" in parent.data.metrics  # test window: logged after the decision only
 
@@ -163,3 +168,39 @@ def test_a_registry_error_fails_the_run(setup, monkeypatch, method):
     monkeypatch.setattr(MlflowClient, method, unavailable)
     with pytest.raises(MlflowException, match="503"):
         pipeline.train(cfg, fs, SNAPSHOT)
+
+
+# ------------------------------------------------------------------ champion only from Actions (editorial B3)
+def test_a_local_run_never_changes_the_registry(setup, monkeypatch):
+    cfg, fs = setup
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    decision = pipeline.train(cfg, fs, SNAPSHOT)
+    assert decision.promote  # the decision is still made and logged ...
+    run = parent_run(cfg, "train-2026-11-29-moving").data
+    assert run.tags["decision.promote"] == "True" and "candidate_test_mae" in run.metrics
+    with pytest.raises(MlflowException):  # ... but nothing is registered
+        MlflowClient().get_registered_model(cfg.training.model_name)
+
+
+def test_reset_removes_the_alias_logs_why_and_registers_a_new_champion(setup):
+    cfg, fs = setup
+    pipeline.train(cfg, fs, SNAPSHOT)
+    assert not pipeline.train(cfg, fs, SNAPSHOT).promote  # tie: without a reset the champion stays
+
+    assert pipeline.train(cfg, fs, SNAPSHOT, reset_reason="v1 was trained locally").promote
+    client = MlflowClient()
+    name = cfg.training.model_name
+    assert client.get_model_version_by_alias(name, "champion").version in ("2", 2)
+    assert "v1 was trained locally" in client.get_registered_model(name).tags["champion_reset"]
+    runs = client.search_runs([client.get_experiment_by_name(cfg.training.experiment).experiment_id],
+                              "tags.`champion_reset.reason` = 'v1 was trained locally'")
+    assert len(runs) == 1 and runs[0].data.tags["champion_reset.previous_version"] == "1"
+
+
+@pytest.mark.parametrize("local, split", [(True, "moving"), (False, "fixed")])
+def test_reset_is_refused_outside_actions_and_on_the_fixed_split(setup, monkeypatch, local, split):
+    cfg, fs = setup
+    if local:
+        monkeypatch.delenv("GITHUB_ACTIONS")
+    with pytest.raises(ValueError, match="GitHub Actions"):
+        pipeline.train(cfg, fs, SNAPSHOT, split_mode=split, reset_reason="test")
