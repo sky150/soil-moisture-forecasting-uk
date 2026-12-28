@@ -18,6 +18,9 @@ on:
       args:
         type: string
         default: ""
+      reset_reason:
+        type: string
+        default: ""            # training only: CHAMPION_RESET_REASON, see train.yml
 
 permissions:
   contents: read
@@ -68,9 +71,12 @@ jobs:
           MODULE: ${{ inputs.module }}
           COMMAND: ${{ inputs.command }}
           ARGS: ${{ inputs.args }}
+          # An env variable, not part of ARGS: the reason has spaces, and ARGS is split on them.
+          CHAMPION_RESET_REASON: ${{ inputs.reset_reason }}
         # ARGS is unquoted on purpose: "--start X --end Y" must split into words.
         # --entrypoint python + -m $MODULE: the image's default is "python -m features".
-        # GITHUB_SHA is the commit the training run records (the image has no .git).
+        # GITHUB_SHA is the commit the training run records (the image has no .git); GITHUB_ACTIONS
+        # lets it register a champion (local runs cannot); the run id and URL go into MLflow.
         run: |
           # shellcheck disable=SC2086
           docker run --rm \
@@ -78,6 +84,7 @@ jobs:
             -e GOOGLE_APPLICATION_CREDENTIALS=/secrets/key.json \
             -v "$GOOGLE_APPLICATION_CREDENTIALS:/secrets/key.json:ro" \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-            -e GITHUB_SHA \
+            -e GITHUB_SHA -e GITHUB_ACTIONS -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
+            -e CHAMPION_RESET_REASON \
             --entrypoint python \
             soil-pipeline -m "$MODULE" "$COMMAND" $ARGS

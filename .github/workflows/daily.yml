@@ -3,14 +3,16 @@
 # A row is frozen only when yesterday's observation AND today's forecast snapshot are
 # both stored, so the two steps must run in this order; `needs:` guarantees it. Two
 # separate cron workflows had nothing that ordered them.
-# Yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed probe),
-# and GitHub often starts scheduled runs late, so this runs every hour from 06:00 to 12:00.
+# Yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed probe).
+# Main trigger (editorial E1): Google Cloud Scheduler starts this workflow through the GitHub
+# API (workflow_dispatch) at 10:45 and 13:30 UTC, because GitHub starts scheduled runs late
+# or not at all. The hourly cron below stays as a fallback.
 # Extra runs do no harm: forecasts are never overwritten and a row is frozen only once.
 name: daily
 
 on:
   schedule:
-    - cron: "0 6-12 * * *"   # UTC, every hour 06:00..12:00
+    - cron: "0 6-12 * * *"   # UTC, every hour 06:00..12:00 (fallback; see above)
   workflow_dispatch:
 
 jobs:

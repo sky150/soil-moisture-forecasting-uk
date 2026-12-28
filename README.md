@@ -44,6 +44,12 @@ uv run python -m features build-features       # rebuild the feature table
 uv run python -m training train                # train on the newest finished-day snapshot
 uv run python -m training train --snapshot 2026-11-29   # or pin a snapshot
 uv run python -m training train --split fixed  # reproduce MS3 (fixed windows, registry untouched)
+```
+
+A local training run logs everything to MLflow but never changes the registry: only `train.yml` in GitHub Actions
+registers a champion, so every champion comes from a pushed commit and links to its Actions run.
+
+```bash
 uv run pytest                                  # tests, no network needed
 ```
 
@@ -150,13 +156,16 @@ live, as-issued forecasts exist only from the day the `forecast-snapshot` job st
 | Workflow | When (UTC) | What |
 |---|---|---|
 | `ci.yml` | push, pull request | `uv sync --frozen`, `pytest`, `docker build` |
-| `daily.yml` | hourly 06:00–12:00 | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
-| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot (moving windows), champion policy, DagsHub MLflow; manual runs can pin a snapshot or choose `fixed` |
+| `daily.yml` | 10:45 and 13:30 (Cloud Scheduler); hourly 06:00–12:00 (GitHub cron, fallback) | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
+| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot (moving windows), champion policy, DagsHub MLflow; manual runs can pin a snapshot, choose `fixed`, or reset the champion with a logged `reset_reason` |
 | `backfill.yml` | manual | full history + archived forecasts |
 
-Why hourly from 06:00 to 12:00: yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed
-probe), and GitHub often starts scheduled runs late. A row is frozen only once and forecasts are never overwritten,
-so the extra runs change nothing.
+Why an external trigger for `daily.yml`: the inference row of an issue day can only be frozen on that day, and GitHub
+started the scheduled runs about once a day at random times, or not at all (no run on 15.12.2026). Google Cloud
+Scheduler (same project as the bucket) calls the GitHub API (`workflow_dispatch`) at 10:45 UTC, after yesterday's
+COSMOS record has appeared (about 05:00–10:30 UTC, MS2 feed probe), and again at 13:30 UTC in case the first run
+failed. It uses a fine-grained token limited to this repository (Actions: read and write). The GitHub cron stays as a
+fallback. A row is frozen only once and forecasts are never overwritten, so extra runs change nothing.
 
 All pipeline jobs run inside the Docker image through one reusable workflow (`_pipeline.yml`) and share one
 concurrency group, so two jobs never write at the same time.
