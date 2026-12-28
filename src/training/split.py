@@ -10,7 +10,7 @@ The test window is returned but must never be used to choose or tune a model
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -35,6 +35,20 @@ class SplitDates:
                 f"train {self.train_start}..{self.train_end}, val {self.val_start}..{self.val_end}, "
                 f"test {self.test_start}..{self.test_end}"
             )
+
+
+def moving_dates(last_label: date, train_start: date, val_days: int, test_days: int) -> SplitDates:
+    """Windows that follow the data (editorial A1): test = the `test_days` calendar days
+    ending at the newest label, validation = the `val_days` days before, training =
+    everything from `train_start` until then. A newer snapshot moves all three forward.
+
+    Calendar days, not row counts: a day without a label leaves a gap in its window
+    instead of pulling an older day in, so the windows depend only on `last_label`.
+    """
+    test_start = last_label - timedelta(days=test_days - 1)
+    val_start = test_start - timedelta(days=val_days)
+    return SplitDates(train_start, val_start - timedelta(days=1), val_start,
+                      test_start - timedelta(days=1), test_start, last_label)
 
 
 @dataclass(frozen=True, eq=False)

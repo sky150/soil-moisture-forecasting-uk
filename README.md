@@ -43,6 +43,7 @@ uv run python -m features forecast-snapshot    # today's live forecast
 uv run python -m features build-features       # rebuild the feature table
 uv run python -m training train                # train on the newest finished-day snapshot
 uv run python -m training train --snapshot 2026-11-29   # or pin a snapshot
+uv run python -m training train --split fixed  # reproduce MS3 (fixed windows, registry untouched)
 uv run pytest                                  # tests, no network needed
 ```
 
@@ -114,9 +115,24 @@ and used by the feature, training and inference pipelines (no training–serving
 | `cosmos_vwc` | label `obs(d)`, NaN until observed; `is_labelled` marks rows with a label |
 | `inference_ok` | False when `obs(L)` is missing (no forecast issued) |
 
-Split by target date (used in MS3): train 2014–2024 (first observation 2014-05-16), validation 2025, test 2026-01-01 to 2026-10-01, then live
-monitoring. **Model selection rule:** the champion is chosen only on validation data (2025 initially, later the
-latest 60 labelled days); the 2026 test window is frozen and never used for selection or tuning.
+**Split by target date** (`training.split` in [`config/settings.yaml`](config/settings.yaml)):
+
+- `moving` (default, the weekly retrain): the windows follow the snapshot. Test = the last 60 calendar days up to
+  the newest label, validation = the 365 days before, training = everything from 2014 (first observation
+  2014-05-16) until then. Each newer snapshot moves all three forward, so new labels reach training. The current
+  champion is re-scored on the same validation and test rows in every run.
+- `fixed` (MS3, `--split fixed`): train 2014–2024, validation 2025, test 2026-01-01 to 2026-10-01. Kept to reproduce
+  the MS3 result. It never reads or changes the registry, because a champion trained on newer data has seen 2025.
+
+**Model selection rule:** the champion is chosen only on the validation window. The test window is scored after
+the decision and never used to choose or tune; persistence is scored on the same test rows as the reference.
+A champion whose training data reaches into the validation window (e.g. after pinning an older snapshot) is
+refused with a `LeakageError` instead of being compared.
+
+Variants: `persistence` (baseline), `lgbm_no_fc` (no forecast features, all rows), `lgbm_with_fc` (all features,
+rows with a forecast only) and `lgbm_no_fc_since_2024` (no forecast features, the rows of `lgbm_with_fc`). The last
+one is a control, never promoted: against `lgbm_with_fc` only the features differ, so the pair shows whether the
+rain forecast helps.
 
 **Missing-day rule.** The pipeline never forward-fills or interpolates. A day missing from the API stays NaN in
 `clean/` and is retried by the next `ingest` (every run re-fetches 7 days). A feature that needs a missing day is
@@ -135,7 +151,7 @@ live, as-issued forecasts exist only from the day the `forecast-snapshot` job st
 |---|---|---|
 | `ci.yml` | push, pull request | `uv sync --frozen`, `pytest`, `docker build` |
 | `daily.yml` | hourly 06:00–12:00 | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
-| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot, champion policy, DagsHub MLflow |
+| `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot (moving windows), champion policy, DagsHub MLflow; manual runs can pin a snapshot or choose `fixed` |
 | `backfill.yml` | manual | full history + archived forecasts |
 
 Why hourly from 06:00 to 12:00: yesterday's COSMOS record appears between about 05:00 and 10:30 UTC (MS2 feed

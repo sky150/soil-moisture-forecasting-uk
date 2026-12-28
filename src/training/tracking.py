@@ -11,17 +11,27 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import date
 
 import lightgbm as lgb
 import mlflow
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.tracking import MlflowClient
 
 from training.metrics import Scores
 from training.policy import ChampionDecision
 
 CHAMPION = "champion"
+
+
+@dataclass(frozen=True)
+class Champion:
+    version: str
+    variant: str
+    train_end: date | None  # last training target date; None for versions registered before the tag existed
+    model: lgb.Booster
 
 
 class Tracker:
@@ -51,14 +61,29 @@ class Tracker:
                          "decision.candidate": decision.candidate or "",
                          "decision.reason": decision.reason})
 
-    def champion(self) -> tuple[str, lgb.Booster] | None:
-        """(variant name, model) of the current champion, or None if there is none yet."""
+    def champion(self) -> Champion | None:
+        """The current champion, or None if the registry says there is none yet (editorial B2).
+
+        None only when the registered model does not exist or has no champion alias.
+        Every other error (DagsHub down, 5xx, bad token) is raised and fails the run:
+        treating it as "no champion" would let a worse model replace a better one.
+        The alias is looked up on the registered model, not by catching the error of
+        get_model_version_by_alias, because MLflow reports a missing alias with the
+        generic INVALID_PARAMETER_VALUE code.
+        """
         try:
-            version = self.client.get_model_version_by_alias(self.model_name, CHAMPION)
-        except MlflowException:
+            registered = self.client.get_registered_model(self.model_name)
+        except MlflowException as e:
+            if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                return None
+            raise
+        if CHAMPION not in (registered.aliases or {}):
             return None
+        version = self.client.get_model_version_by_alias(self.model_name, CHAMPION)
         model = mlflow.lightgbm.load_model(f"models:/{self.model_name}@{CHAMPION}")
-        return version.tags.get("variant", "unknown"), model
+        train_end = version.tags.get("train_end")
+        return Champion(str(version.version), version.tags.get("variant", "unknown"),
+                        date.fromisoformat(train_end) if train_end else None, model)
 
     def promote(self, model_uri: str, tags: dict[str, str]) -> str:
         """Register the model and move the champion alias to it. Returns the new version."""
