@@ -130,7 +130,7 @@ A champion whose training data reaches into the validation window (e.g. after pi
 refused with a `LeakageError` instead of being compared.
 
 Variants: `persistence` (baseline), `lgbm_no_fc` (no forecast features, all rows), `lgbm_with_fc` (all features,
-rows with a forecast only) and `lgbm_no_fc_fc_rows` (no forecast features, the rows of `lgbm_with_fc`). The last
+rows with a forecast only) and `lgbm_no_fc_since_2024` (no forecast features, the rows of `lgbm_with_fc`). The last
 one is a control, never promoted: against `lgbm_with_fc` only the features differ, so the pair shows whether the
 rain forecast helps.
 

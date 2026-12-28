@@ -109,9 +109,9 @@ def test_control_variant_is_logged_but_never_promoted(setup):
     client = MlflowClient()
     parent = parent_run(cfg, "train-2026-11-29-moving")
     children = client.search_runs([parent.info.experiment_id], f"tags.mlflow.parentRunId = '{parent.info.run_id}'")
-    assert {r.info.run_name for r in children} == {"persistence", "lgbm_no_fc", "lgbm_with_fc", "lgbm_no_fc_fc_rows"}
+    assert {r.info.run_name for r in children} == {"persistence", "lgbm_no_fc", "lgbm_with_fc", "lgbm_no_fc_since_2024"}
     champion = client.get_model_version_by_alias(cfg.training.model_name, "champion")
-    assert champion.tags["variant"] != "lgbm_no_fc_fc_rows"
+    assert champion.tags["variant"] != "lgbm_no_fc_since_2024"
     assert champion.tags["train_end"] == parent.data.params["train_end"]
 
 

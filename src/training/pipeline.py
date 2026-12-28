@@ -106,7 +106,7 @@ def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
                     uris[v.name] = tracker.log_model(model, list(v.features))
             fitted[v.name] = (v, model)
             results.append(CandidateResult(v.name, scores, v.candidate))
-            log.info("%-18s train from %s (n=%d): val MAE %.4f, rainy-gap MAE %s (n=%d)", v.name,
+            log.info("%-21s train from %s (n=%d): val MAE %.4f, rainy-gap MAE %s (n=%d)", v.name,
                      train_rows.index.min().date(), len(train_rows), scores.mae,
                      "-" if scores.mae_rain_gap is None else f"{scores.mae_rain_gap:.4f}", scores.n_rain_gap)
 

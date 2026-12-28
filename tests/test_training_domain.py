@@ -9,7 +9,7 @@ from common.features import FEATURE_COLUMNS
 from training.metrics import Scores, rain_in_gap, score
 from training.policy import CandidateResult, ChampionPolicy, MissingBaseline
 from training.split import LeakageError, SplitDates, moving_dates, split_by_target_date
-from training.variants import FORECAST_COLUMNS, LGBM_NO_FC, LGBM_NO_FC_FC_ROWS, LGBM_WITH_FC, VARIANTS
+from training.variants import FORECAST_COLUMNS, LGBM_NO_FC, LGBM_NO_FC_SINCE_2024, LGBM_WITH_FC, VARIANTS
 
 DATES = SplitDates(date(2023, 1, 1), date(2024, 12, 31), date(2025, 1, 1), date(2025, 12, 31),
                    date(2026, 1, 1), date(2026, 10, 1))
@@ -161,11 +161,11 @@ def test_with_fc_variant_never_trains_on_a_missing_forecast():
 
 
 def test_control_variant_isolates_the_forecast_features():
-    """Editorial E2: lgbm_no_fc_fc_rows has the features of lgbm_no_fc and the rows of lgbm_with_fc."""
-    assert LGBM_NO_FC_FC_ROWS.features == LGBM_NO_FC.features
+    """Editorial E2: lgbm_no_fc_since_2024 has the features of lgbm_no_fc and the rows of lgbm_with_fc."""
+    assert LGBM_NO_FC_SINCE_2024.features == LGBM_NO_FC.features
     idx = pd.date_range("2024-02-03", periods=4)
     rows = pd.DataFrame({c: 1.0 for c in FORECAST_COLUMNS}, index=idx)
     rows.iloc[:2] = np.nan
-    assert LGBM_NO_FC_FC_ROWS.train_rows(rows).equals(LGBM_WITH_FC.train_rows(rows))
-    assert not LGBM_NO_FC_FC_ROWS.candidate
+    assert LGBM_NO_FC_SINCE_2024.train_rows(rows).equals(LGBM_WITH_FC.train_rows(rows))
+    assert not LGBM_NO_FC_SINCE_2024.candidate
     assert [v.name for v in VARIANTS if v.candidate and v.kind == "lightgbm"] == ["lgbm_no_fc", "lgbm_with_fc"]

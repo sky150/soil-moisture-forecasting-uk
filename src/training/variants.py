@@ -1,12 +1,14 @@
 """The candidate models compared on validation (editorial B1, E2).
 
-- persistence:          predicts vwc_latest = obs(d-2). The baseline every model must beat.
-- lgbm_no_fc:           LightGBM without the forecast-rain features, trained on all training rows.
-- lgbm_with_fc:         LightGBM with all features, trained only on rows that have a forecast
-                        (archive data starts 2024-02-05).
-- lgbm_no_fc_fc_rows:   control for E2. The features of lgbm_no_fc on the rows of lgbm_with_fc.
-                        Against lgbm_with_fc only the feature set differs; against lgbm_no_fc
-                        only the amount of data. Never promoted: it exists to be compared.
+- persistence:            predicts vwc_latest = obs(d-2). The baseline every model must beat.
+- lgbm_no_fc:             LightGBM, COSMOS features only, trained on all rows (from 2014).
+- lgbm_with_fc:           LightGBM, COSMOS + forecast-rain features, trained only on rows that
+                          have a forecast (archive data starts 2024-02-05).
+- lgbm_no_fc_since_2024:  control for E2: COSMOS features only (like lgbm_no_fc), trained on
+                          exactly the rows of lgbm_with_fc. Against lgbm_with_fc only the forecast
+                          features differ; against lgbm_no_fc only the amount of data. Never
+                          promoted: it exists to be compared. "since_2024" names the forecast
+                          archive start; the rows are still chosen from the data.
 
 No LightGBM model sees a missing forecast in training: the no_fc models never see the
 columns, lgbm_with_fc drops the rows without them. So "forecast missing" can no longer
@@ -44,7 +46,7 @@ class Variant:
 PERSISTENCE = Variant("persistence", "persistence", ("vwc_latest",), forecast_rows_only=False)
 LGBM_NO_FC = Variant("lgbm_no_fc", "lightgbm", NO_FORECAST_COLUMNS, forecast_rows_only=False)
 LGBM_WITH_FC = Variant("lgbm_with_fc", "lightgbm", tuple(FEATURE_COLUMNS), forecast_rows_only=True)
-LGBM_NO_FC_FC_ROWS = Variant("lgbm_no_fc_fc_rows", "lightgbm", NO_FORECAST_COLUMNS, forecast_rows_only=True,
-                             candidate=False)
+LGBM_NO_FC_SINCE_2024 = Variant("lgbm_no_fc_since_2024", "lightgbm", NO_FORECAST_COLUMNS, forecast_rows_only=True,
+                                candidate=False)
 
-VARIANTS: tuple[Variant, ...] = (PERSISTENCE, LGBM_NO_FC, LGBM_WITH_FC, LGBM_NO_FC_FC_ROWS)
+VARIANTS: tuple[Variant, ...] = (PERSISTENCE, LGBM_NO_FC, LGBM_WITH_FC, LGBM_NO_FC_SINCE_2024)
