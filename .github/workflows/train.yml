@@ -1,7 +1,8 @@
 # Training pipeline: newest finished-day snapshot -> all variants -> champion policy.
 # Runs and the registry are on DagsHub MLflow (repository variables MLFLOW_TRACKING_URI,
 # MLFLOW_TRACKING_USERNAME and the secret MLFLOW_TRACKING_PASSWORD).
-# Weekly: one more week of labels changes little at one row per day; manual for anything else.
+# Weekly: the windows follow the snapshot (split: moving), so each run adds a week of labels
+# to training. Manual runs can pin a snapshot or reproduce MS3 with split: fixed.
 name: train
 
 on:
@@ -13,6 +14,11 @@ on:
         description: "Snapshot date YYYY-MM-DD (empty = newest snapshot of a finished day)"
         required: false
         default: ""
+      split:
+        description: "moving = windows follow the snapshot (default); fixed = MS3 windows, evaluation only"
+        type: choice
+        options: [moving, fixed]
+        default: moving
 
 jobs:
   train:
@@ -20,5 +26,7 @@ jobs:
     with:
       module: training
       command: train
-      args: ${{ inputs.snapshot && format('--snapshot {0}', inputs.snapshot) || '' }}
+      args: >-
+        ${{ inputs.snapshot && format('--snapshot {0}', inputs.snapshot) || '' }}
+        ${{ inputs.split && format('--split {0}', inputs.split) || '' }}
     secrets: inherit

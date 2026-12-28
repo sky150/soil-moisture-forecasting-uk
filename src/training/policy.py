@@ -2,6 +2,7 @@
 
 Rule, all on the validation window only (never the test window):
 1. The best candidate is the non-baseline variant with the lowest validation MAE.
+   Results marked `candidate=False` (controls such as lgbm_no_fc_fc_rows) are ignored.
 2. It must beat persistence. A model that cannot beat "tomorrow = the latest value"
    adds nothing, so nothing is promoted.
 3. It must beat the current champion, scored on the same validation rows. A tie keeps
@@ -23,6 +24,7 @@ class MissingBaseline(Exception):
 class CandidateResult:
     name: str
     validation: Scores
+    candidate: bool = True
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,7 @@ class ChampionPolicy:
         if self.baseline not in by_name:
             raise MissingBaseline(f"No '{self.baseline}' result among {sorted(by_name)}")
         base = by_name[self.baseline].validation.mae
-        models = [r for r in results if r.name != self.baseline]
+        models = [r for r in results if r.name != self.baseline and r.candidate]
         if not models:
             return ChampionDecision(False, None, "no candidate besides the baseline")
 

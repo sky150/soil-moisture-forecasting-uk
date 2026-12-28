@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from dotenv import find_dotenv, load_dotenv
@@ -44,13 +45,20 @@ class Features(BaseModel):
     issue_gap: int
 
 
-class Training(BaseModel):
-    train_start: date
+class FixedSplit(BaseModel):
     train_end: date
     val_start: date
     val_end: date
     test_start: date
     test_end: date
+
+
+class Training(BaseModel):
+    split: Literal["moving", "fixed"]
+    train_start: date
+    val_days: int = Field(gt=0)
+    test_days: int = Field(gt=0)
+    fixed: FixedSplit
     experiment: str
     model_name: str
     lightgbm: dict[str, float | int | str | bool]

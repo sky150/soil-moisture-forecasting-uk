@@ -35,13 +35,23 @@ ranges:
 
 training:
   # Windows by target date (README: model selection rule). The test window is never
-  # used to choose or tune a model; its MAE is only logged for the promoted champion.
+  # used to choose or tune a model; its MAE is only logged, after the decision.
+  #
+  # moving (weekly retrain, editorial A1): the windows follow the snapshot. Test is the
+  # last `test_days` calendar days up to the newest label, validation the `val_days` days
+  # before, training everything from `train_start` until then. A newer snapshot moves
+  # all three forward, so new labels reach the training set.
+  # fixed (MS3, reproducible): the dates under `fixed`. Evaluation only: never registers.
+  split: moving
   train_start: 2014-01-01
-  train_end: 2024-12-31
-  val_start: 2025-01-01
-  val_end: 2025-12-31
-  test_start: 2026-01-01
-  test_end: 2026-10-01
+  val_days: 365
+  test_days: 60
+  fixed:
+    train_end: 2024-12-31
+    val_start: 2025-01-01
+    val_end: 2025-12-31
+    test_start: 2026-01-01
+    test_end: 2026-10-01
   experiment: soil-moisture-balrd
   model_name: soil-moisture-balrd   # registry name; the champion has the alias "champion"
   lightgbm:                         # fixed, not tuned: tuning on 2025 would need another window
