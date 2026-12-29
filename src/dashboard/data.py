@@ -32,6 +32,7 @@ class DashboardData:
     observations: pd.DataFrame  # index date: cosmos_vwc, precip, ta, rh, stp_tsoil20
     champion: Champion
     mock: bool = False
+    feature_update: dict | None = None  # features/latest.json: when the feature pipeline last wrote a snapshot
 
 
 def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
@@ -88,6 +89,7 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
         champion=Champion("soil-moisture-balrd", "2", "lgbm_with_fc", "b0486f0b67aee81c7b23c82446ac0303de9015e5",
                           "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728"),
         mock=True,
+        feature_update={"snapshot_date": today.isoformat(), "updated_at": f"{today.isoformat()}T10:47:00+00:00"},
     )
 
 
@@ -109,4 +111,5 @@ def bucket_data(fs: FeatureStore) -> DashboardData:
     last = ok.iloc[-1]
     champion = Champion(last["model_name"], str(last["model_version"]), last["model_variant"],
                         last["model_git_sha"], last["model_run_url"])
-    return DashboardData(predictions=pred, observations=obs, champion=champion, mock=False)
+    return DashboardData(predictions=pred, observations=obs, champion=champion, mock=False,
+                         feature_update=fs.last_feature_update())

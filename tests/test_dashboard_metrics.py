@@ -46,3 +46,24 @@ def test_mock_data_has_tomorrow_and_the_real_gaps():
     d = mock_data()
     assert (d.predictions["status"] == "no_frozen_row").sum() == 11
     assert d.predictions.loc["2026-12-31", "mode"] == "live" and d.mock
+
+
+def test_bias_sign_means_too_dry():
+    s = pd.DataFrame({"prediction": [39.0, 40.0], "observed": [41.0, 42.0]})
+    assert metrics.bias(s) == -2.0
+
+
+def test_availability_counts_issued_over_recorded_days():
+    p = _pred()
+    assert metrics.availability(p, pd.Timestamp("2026-12-04"), days=30) == (3, 4)
+    assert metrics.availability(p, pd.Timestamp("2026-12-04"), days=2) == (1, 2)
+
+
+def test_input_drift_compares_with_the_same_window_in_earlier_years():
+    idx = pd.date_range("2023-01-01", "2026-01-31")
+    obs = pd.DataFrame({"ta": 5.0}, index=idx)
+    obs.loc["2026-01-02":"2026-01-31", "ta"] = 9.0          # recent window much warmer than every earlier year
+    obs.loc["2026-01-10", "ta"] = float("nan")
+    d = metrics.input_drift(obs, ["ta"], days=30)
+    assert d.loc["ta", "state"] == "higher than ever" and d.loc["ta", "years"] == 3
+    assert d.loc["ta", "missing"] == 1

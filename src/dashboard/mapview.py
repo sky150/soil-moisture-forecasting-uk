@@ -84,7 +84,7 @@ def field_html(ds: list[Day]) -> str:
     stops = "".join(f'<stop offset="{o * 100:.0f}%" stop-color="{c}"/>' for o, c in SCALE)
     return f"""
 <style>
-  body {{ margin:0; font-family:'Source Sans Pro',sans-serif; color:#191919; }}
+  body {{ margin:0 auto; max-width:720px; font-family:'Source Sans Pro',sans-serif; color:#191919; }}
   #title {{ font-weight:600; font-size:15px; margin:2px 0 8px; }}
   .row {{ display:flex; justify-content:space-between; margin-top:10px; }}
   .chip {{ flex:1; text-align:center; cursor:pointer; padding:4px 0 6px; border-bottom:2px solid transparent; }}
@@ -161,9 +161,9 @@ show(D.length - 1);
 
 def map_view(data: DashboardData) -> None:
     ds = days(data)
-    left, right = st.columns([3, 1], gap="medium")
+    left, right = st.columns([2.4, 1], gap="large")
     with left:
-        components.html(field_html(ds), height=530)
+        components.html(field_html(ds), height=650)
     with right:
         st.plotly_chart(locator(), width="stretch", config={"displayModeBar": False, "staticPlot": True})
         st.caption("Balruddery, near Dundee. The circle shows the field around the probe; the dashed outline "

@@ -28,7 +28,7 @@ FEATURES = {"precip": "Rainfall (mm)", "ta": "Air temperature (°C)", "rh": "Rel
             "stp_tsoil20": "Soil temperature 20 cm (°C)"}
 ROLLING_WINDOW = 14
 
-st.set_page_config(page_title="Soil moisture forecast", layout="centered")
+st.set_page_config(page_title="Soil moisture forecast", layout="wide")
 
 
 @st.cache_data(ttl=600)
@@ -73,87 +73,128 @@ if not data.mock:
         st.warning(f"The latest stored forecast targets {nxt.name:%d %b %Y}, not tomorrow. "
                    "It is shown below with its actual target date.")
 
-# ---------------------------------------------------------------- now
+tab_forecast, tab_monitor = st.tabs(["Forecast", "Monitoring"])
 
-c1, c2, c3, c4 = st.columns(4)
-change = nxt["prediction"] - nxt["persistence"]
-c1.metric(f"Forecast {nxt.name:%d %b}", f"{nxt['prediction']:.1f} %",
-          delta=f"{change:+.1f} pp vs persistence", delta_color="off")
-c2.metric(f"Measured {last_obs.index[-1]:%d %b}", f"{last_obs.iloc[-1]:.1f} %")
-c3.metric("Model version", champ.version)
-c4.metric("Persistence", f"{nxt['persistence']:.1f} %")
-lineage = (f"Issue day {(nxt.name - timedelta(days=1)):%d %b %Y} · {nxt['mode'].capitalize()} forecast · "
-           f"Model {champ.variant}, commit `{champ.git_sha[:7]}`")
-if champ.run_url:
-    lineage += " · [Actions training run](%s)" % champ.run_url
-st.caption(lineage)
+with tab_forecast:
+    # ---------------------------------------------------------------- now
 
-# ---------------------------------------------------------------- map
-st.header("In the field")
-map_view(data)
-
-# ---------------------------------------------------------------- history
-st.header("History")
-days = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days")
-start = pd.Timestamp(today - timedelta(days=days or 90))
-p, o = pred[pred.index >= start], obs[obs.index >= start]
-po = p[p["status"] == "ok"].reindex(pd.date_range(max(start, p.index.min()), p.index.max()))
-fig = chart(380)
-fig.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", line=dict(color=MEASURED, width=2)))
-fig.add_trace(go.Scatter(x=po.index, y=po["prediction"], name="Forecast", line=dict(color=FORECAST, width=2)))
-fig.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence",
-                         line=dict(color=PERSISTENCE, width=2, dash="dot")))
-fig.update_yaxes(title_text="VWC (%)")
-st.plotly_chart(fig, width="stretch")
-st.caption("The measurement arrives two days after the forecast. Gaps: no forecast that day.")
-
-# ---------------------------------------------------------------- error
-st.header("Error")
-st.caption(f"Rolling mean absolute error over the last {ROLLING_WINDOW} scored forecasts. "
-           "Lower is better; live and retrospective backfill forecasts are scored separately.")
-scored = metrics.scored(pred, obs)
-s = scored[scored.index >= start]  # the same selected range as History and Inputs
-modes = [m for m in ("live", "backfill") if (s["mode"] == m).any()]
-if not modes:
-    st.info("No forecasts in this range have both a prediction and a measurement yet. "
-            "Measurements arrive about two days after a forecast is issued.")
-else:
-    mode = st.segmented_control("Forecast type", modes, default=modes[0],
-                                format_func={"live": "Live", "backfill": "Backfill"}.get)
-    mode = mode or modes[0]
-    sm = s[s["mode"] == mode]
-    current = metrics.score(sm)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Forecast MAE", f"{current.mae_model:.2f} pp")
-    c2.metric("Persistence MAE", f"{current.mae_persistence:.2f} pp")
-    c3.metric("MAE improvement", f"{current.skill:.1%}")
-    c4.metric("Scored days", current.n)
+    change = nxt["prediction"] - nxt["persistence"]
+    c1.metric(f"Forecast {nxt.name:%d %b}", f"{nxt['prediction']:.1f} %",
+              delta=f"{change:+.1f} pp vs persistence", delta_color="off")
+    c2.metric(f"Measured {last_obs.index[-1]:%d %b}", f"{last_obs.iloc[-1]:.1f} %")
+    c3.metric("Model version", champ.version)
+    c4.metric("Persistence", f"{nxt['persistence']:.1f} %")
+    lineage = (f"Issue day {(nxt.name - timedelta(days=1)):%d %b %Y} · {nxt['mode'].capitalize()} forecast · "
+               f"Model {champ.variant}, commit `{champ.git_sha[:7]}`")
+    if champ.run_url:
+        lineage += " · [Actions training run](%s)" % champ.run_url
+    st.caption(lineage)
 
-    e = metrics.rolling_mae(sm, ROLLING_WINDOW)
-    if e.empty:
-        st.info(f"At least {max(3, ROLLING_WINDOW // 2)} scored {mode} forecasts are needed for this trend.")
+    # ---------------------------------------------------------------- map
+    st.header("In the field")
+    map_view(data)
+
+    # ---------------------------------------------------------------- history
+    st.header("History")
+    days = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days")
+    start = pd.Timestamp(today - timedelta(days=days or 90))
+    p, o = pred[pred.index >= start], obs[obs.index >= start]
+    po = p[p["status"] == "ok"].reindex(pd.date_range(max(start, p.index.min()), p.index.max()))
+    fig = chart(380)
+    fig.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", line=dict(color=MEASURED, width=2)))
+    fig.add_trace(go.Scatter(x=po.index, y=po["prediction"], name="Forecast", line=dict(color=FORECAST, width=2)))
+    fig.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence",
+                             line=dict(color=PERSISTENCE, width=2, dash="dot")))
+    fig.update_yaxes(title_text="VWC (%)")
+    st.plotly_chart(fig, width="stretch")
+    st.caption("The measurement arrives two days after the forecast. Gaps: no forecast that day.")
+
+    # ---------------------------------------------------------------- inputs
+    st.header("Inputs")
+    var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
+    o = obs[obs.index >= start]
+    fig = chart(260)
+    if var == "precip":
+        fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
     else:
-        fig = chart()
-        fig.add_trace(go.Scatter(x=e.index, y=e["err_model"], name="Forecast",
-                                 line=dict(color=FORECAST, width=2)))
-        fig.add_trace(go.Scatter(x=e.index, y=e["err_persistence"], name="Persistence",
-                                 line=dict(color=PERSISTENCE, width=2, dash="dot")))
-        fig.update_yaxes(title_text="Rolling MAE (pp)", rangemode="tozero")
-        st.plotly_chart(fig, width="stretch")
+        fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
+    fig.update_layout(showlegend=False)
+    fig.update_yaxes(title_text=FEATURES[var or "precip"])
+    st.plotly_chart(fig, width="stretch")
 
-# ---------------------------------------------------------------- inputs
-st.header("Inputs")
-var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
-o = obs[obs.index >= start]
-fig = chart(260)
-if var == "precip":
-    fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
-else:
-    fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
-fig.update_layout(showlegend=False)
-fig.update_yaxes(title_text=FEATURES[var or "precip"])
-st.plotly_chart(fig, width="stretch")
 
+
+with tab_monitor:
+    # ---------------------------------------------------------------- monitoring
+    mdays = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days",
+                                 key="monitor_range")
+    start = pd.Timestamp(today - timedelta(days=mdays or 90))
+
+    st.subheader("Forecast error")
+    st.caption(f"Rolling mean absolute error over the last {ROLLING_WINDOW} scored forecasts. "
+               "Lower is better; live and retrospective backfill forecasts are scored separately.")
+    scored = metrics.scored(pred, obs)
+    s = scored[scored.index >= start]  # the range selected above
+    modes = [m for m in ("live", "backfill") if (s["mode"] == m).any()]
+    if not modes:
+        st.info("No forecasts in this range have both a prediction and a measurement yet. "
+                "Measurements arrive about two days after a forecast is issued.")
+    else:
+        mode = st.segmented_control("Forecast type", modes, default=modes[0],
+                                    format_func={"live": "Live", "backfill": "Backfill"}.get)
+        mode = mode or modes[0]
+        sm = s[s["mode"] == mode]
+        current = metrics.score(sm)
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Forecast MAE", f"{current.mae_model:.2f} pp")
+        c2.metric("Persistence MAE", f"{current.mae_persistence:.2f} pp")
+        c3.metric("MAE improvement", f"{current.skill:.1%}")
+        c4.metric("Bias", f"{metrics.bias(sm):+.2f} pp", help="Mean of forecast minus measurement. "
+                  "Below zero: the model forecasts too dry.")
+        c5.metric("Scored days", current.n)
+
+        e = metrics.rolling_mae(sm, ROLLING_WINDOW)
+        if e.empty:
+            st.info(f"At least {max(3, ROLLING_WINDOW // 2)} scored {mode} forecasts are needed for this trend.")
+        else:
+            fig = chart()
+            fig.add_trace(go.Scatter(x=e.index, y=e["err_model"], name="Forecast",
+                                     line=dict(color=FORECAST, width=2)))
+            fig.add_trace(go.Scatter(x=e.index, y=e["err_persistence"], name="Persistence",
+                                     line=dict(color=PERSISTENCE, width=2, dash="dot")))
+            fig.update_yaxes(title_text="Rolling MAE (pp)", rangemode="tozero")
+            st.plotly_chart(fig, width="stretch")
+
+
+    # ---------------------------------------------------------------- pipeline
+    st.subheader("Data and pipeline")
+    issued, recorded = metrics.availability(pred, nxt.name, days=30)
+    c1, c2, c3, c4 = st.columns(4)
+    obs_age = (pd.Timestamp(today) - last_obs.index[-1]).days
+    c1.metric("Newest measurement", f"{last_obs.index[-1]:%d %b}",
+              help=f"{obs_age} day{'s' if obs_age != 1 else ''} before the issue day of the newest forecast.")
+    upd = (data.feature_update or {}).get("updated_at")
+    c2.metric("Feature pipeline ran", pd.Timestamp(upd).strftime("%d %b %H:%M UTC") if upd else "unknown")
+    written = pred["predicted_at"].dropna().max() if "predicted_at" in pred else None
+    c3.metric("Last forecast written", pd.Timestamp(written).strftime("%d %b %H:%M UTC") if written else "unknown")
+    c4.metric("Forecasts, last 30 days", f"{issued} of {recorded}")
+    st.caption("A day has no forecast when the measurement it needs had not arrived at the issue day.")
+
+    # ---------------------------------------------------------------- drift
+    st.subheader("Inputs compared with earlier years")
+    drift = metrics.input_drift(obs, ["cosmos_vwc", *FEATURES], days=30)
+    drift.index = [{"cosmos_vwc": "Soil moisture (%)", **FEATURES}[c] for c in drift.index]
+    st.dataframe(
+        drift.rename(columns={"recent": "Last 30 days", "earlier_median": "Earlier years, median",
+                              "earlier_min": "Lowest year", "earlier_max": "Highest year", "years": "Years",
+                              "state": "Last 30 days are", "missing": "Missing days"}),
+        column_config={c: st.column_config.NumberColumn(format="%.1f") for c in
+                       ["Last 30 days", "Earlier years, median", "Lowest year", "Highest year"]},
+        width="stretch")
+    st.caption(f"Mean of the last 30 days ({obs.index.max() - pd.Timedelta(days=29):%d %b} to {obs.index.max():%d %b}) "
+               "against the mean of the same dates in each earlier year. Outside the range of all earlier years "
+               "means the model sees conditions it was rarely trained on.")
 
 # ---------------------------------------------------------------- admin
 def is_admin() -> bool:
