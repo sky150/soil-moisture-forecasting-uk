@@ -1,11 +1,12 @@
-# Dashboard image for the Hugging Face Space (Docker SDK). Same base and lockfile as the pipeline image,
-# plus the "dashboard" dependency group. The Space secrets provide STORAGE_URI, GCP_SA_KEY (JSON of a
-# read-only service account) and DASHBOARD_ADMIN_PASSWORD.
+# Dashboard image for Google Cloud Run. Same base and lockfile as the pipeline image, plus the
+# "dashboard" dependency group. On Cloud Run the service runs as the read-only service account
+# soil-dashboard, so it needs no key: only STORAGE_URI (and optionally DASHBOARD_ADMIN_PASSWORD).
+# For a local test, pass a key as text in GCP_SA_KEY (see deploy/deploy_dashboard.sh).
 FROM python:3.13-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.5.9 /uv /usr/local/bin/uv
 
-# Spaces run the container as user 1000.
+# Run as an unprivileged user.
 RUN useradd -m -u 1000 user
 WORKDIR /app
 
@@ -21,5 +22,5 @@ USER user
 ENV PATH="/app/.venv/bin:$PATH" HOME=/home/user
 EXPOSE 7860
 
-# The key comes in as a secret (text); write it to a private file for the Google client libraries.
+# Local test only: a key given as text is written to a private file for the Google client libraries.
 CMD ["sh", "-c", "umask 077 && if [ -n \"$GCP_SA_KEY\" ]; then printf '%s' \"$GCP_SA_KEY\" > /tmp/gcp-key.json && export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json; fi && exec streamlit run src/dashboard/app.py --server.port 7860 --server.address 0.0.0.0"]

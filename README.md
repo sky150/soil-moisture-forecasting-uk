@@ -8,14 +8,14 @@
 [model registry (`soil-moisture-balrd`, alias `champion`)](https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/models/soil-moisture-balrd) ·
 [DagsHub repository](https://dagshub.com/sky150/soil-moisture-forecasting-uk)
 
-> Live dashboard: _coming in MS4_ · Video pitch: _coming in MS4_
+> Live dashboard: <https://soil-dashboard-177459890959.europe-west6.run.app> · Video pitch: _coming in MS4_
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
 [COSMOS-UK](https://cosmos.ceh.ac.uk/) network, Balruddery (`BALRD`, Scotland). It ingests soil and weather
 observations every day, stores engineered features in a versioned Parquet feature store, and retrains a
 LightGBM model every week (MLflow on DagsHub, best model registered as `champion`). Every day the champion
-forecasts tomorrow's soil moisture from the feature row frozen that day. A dashboard that shows the forecasts next
-to the measurements that arrive afterwards follows in MS4.
+forecasts tomorrow's soil moisture from the feature row frozen that day. A Streamlit dashboard on Google Cloud Run
+shows the forecasts next to the measurements that arrive afterwards, and monitors them against persistence.
 
 **Prediction target:** the daily mean volumetric water content `cosmos_vwc` (%).
 
@@ -216,4 +216,4 @@ not set, because a run would otherwise go to a local file inside the container a
 - [x] MS2 feature pipeline (this README, [docs/ms2_summary.pdf](docs/ms2_summary.pdf))
 - [x] MS3 training pipeline (LightGBM, MLflow on DagsHub, [docs/ms3_summary.pdf](docs/ms3_summary.pdf))
 - [x] MS4 inference pipeline (`src/inference/`, job 3 of `daily.yml`)
-- [ ] MS4 Streamlit dashboard and monitoring
+- [x] MS4 Streamlit dashboard and monitoring on Cloud Run (`src/dashboard/`, `deploy/deploy_dashboard.sh`)
