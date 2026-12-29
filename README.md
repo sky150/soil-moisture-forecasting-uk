@@ -1,5 +1,8 @@
 # Soil Moisture Forecasting (COSMOS-UK)
 
+**Video pitch (3 min):** _link follows_ <!-- TODO: unlisted YouTube/SWITCHtube link, same as in the ILIAS submission -->
+**Live dashboard:** <https://soil-dashboard-177459890959.europe-west6.run.app>
+
 [![daily](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml)
 [![train](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml)
 [![ci](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml)
@@ -7,8 +10,6 @@
 **MLflow on DagsHub:** [experiment runs](https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0) ·
 [model registry (`soil-moisture-balrd`, alias `champion`)](https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/models/soil-moisture-balrd) ·
 [DagsHub repository](https://dagshub.com/sky150/soil-moisture-forecasting-uk)
-
-> Live dashboard: <https://soil-dashboard-177459890959.europe-west6.run.app> · Video pitch: _coming in MS4_
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
 [COSMOS-UK](https://cosmos.ceh.ac.uk/) network, Balruddery (`BALRD`, Scotland). It ingests soil and weather
