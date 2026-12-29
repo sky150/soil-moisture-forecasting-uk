@@ -177,8 +177,11 @@ training run) and the code and run that issued it.
   from the row, not the clock).
 - **Feature version:** inference refuses a champion trained on another feature version (registry tag
   `feature_version`; champions registered before the tag existed were trained on v1).
-- **Backfill:** rows frozen before inference existed (from 2026-10-31) were forecast once with the champion of that
-  day and are marked `mode = backfill`, so they are never mixed up with forecasts issued on the day.
+- **Backfill:** the rows frozen before inference existed (targets 2026-10-31 to 2026-12-29) were forecast once on
+  2026-12-29 with champion version 2 (`predict-backfill.yml`, run
+  [52538259736](https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52538259736)). They are marked
+  `mode = backfill`, so they are never mixed up with forecasts issued on the day. The first live forecast is for
+  2026-12-30.
 
 ## Scheduled workflows
 
