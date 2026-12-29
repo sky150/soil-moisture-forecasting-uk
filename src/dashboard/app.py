@@ -16,6 +16,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard import metrics
+from dashboard.mapview import map_view
 from dashboard.data import DashboardData, mock_data
 
 MEASURED, FORECAST, PERSISTENCE = "#191919", "#257de0", "#9c9c9c"
@@ -45,69 +46,77 @@ nxt = ok.iloc[-1]
 last_obs = obs["cosmos_vwc"].dropna()
 today = nxt.name - timedelta(days=1)
 
-# ---------------------------------------------------------------- now
 st.title("Soil moisture forecast")
 st.write("Soil moisture at Balruddery (COSMOS-UK station BALRD) tomorrow, in % volumetric water content.")
 if data.mock:
     st.caption("Mock data.")
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric(f"Forecast {nxt.name:%d %b}", f"{nxt['prediction']:.1f} %")
-c2.metric(f"Measured {last_obs.index[-1]:%d %b}", f"{last_obs.iloc[-1]:.1f} %")
-c3.metric("Model version", champ.version)
-c4.metric("Persistence", f"{nxt['persistence']:.1f} %")
-st.caption(f"Model {champ.variant}, trained until {champ.train_end}, commit {champ.git_sha[:7]}.")
+tab_forecast, tab_map = st.tabs(["Forecast", "Map"])
 
-# ---------------------------------------------------------------- history
-st.header("History")
-days = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days")
-start = pd.Timestamp(today - timedelta(days=days or 90))
-p, o = pred[pred.index >= start], obs[obs.index >= start]
-po = p[p["status"] == "ok"].reindex(pd.date_range(max(start, p.index.min()), p.index.max()))
-fig = chart(380)
-fig.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", line=dict(color=MEASURED, width=2)))
-fig.add_trace(go.Scatter(x=po.index, y=po["prediction"], name="Forecast", line=dict(color=FORECAST, width=2)))
-fig.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence",
-                         line=dict(color=PERSISTENCE, width=2, dash="dot")))
-fig.update_yaxes(title_text="VWC (%)")
-st.plotly_chart(fig, width="stretch")
-st.caption("The measurement arrives two days after the forecast. Gaps: no forecast that day.")
+with tab_forecast:
+    # ---------------------------------------------------------------- now
 
-# ---------------------------------------------------------------- error
-st.header("Error")
-s = metrics.scored(pred, obs)
-e = s.reindex(pd.date_range(s.index.min(), s.index.max()))  # NaN on days without a forecast: the line breaks
-fig = chart()
-fig.add_trace(go.Scatter(x=e.index, y=e["err_model"], name="Forecast", line=dict(color=FORECAST, width=2)))
-fig.add_trace(go.Scatter(x=e.index, y=e["err_persistence"], name="Persistence",
-                         line=dict(color=PERSISTENCE, width=2, dash="dot")))
-fig.update_yaxes(title_text="Absolute error (pp)", rangemode="tozero")
-st.plotly_chart(fig, width="stretch")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric(f"Forecast {nxt.name:%d %b}", f"{nxt['prediction']:.1f} %")
+    c2.metric(f"Measured {last_obs.index[-1]:%d %b}", f"{last_obs.iloc[-1]:.1f} %")
+    c3.metric("Model version", champ.version)
+    c4.metric("Persistence", f"{nxt['persistence']:.1f} %")
+    st.caption(f"Model {champ.variant}, trained until {champ.train_end}, commit {champ.git_sha[:7]}.")
 
-st.subheader("Model and baseline")
-st.caption("Mean absolute error in percentage points. Lower is better.")
-live, back = metrics.score(s, "live"), metrics.score(s, "backfill")
-st.dataframe(pd.DataFrame(
-    {"Forecast": [champ.test_mae, back.mae_model, live.mae_model],
-     "Persistence": [champ.test_mae_persistence, back.mae_persistence, live.mae_persistence],
-     "Days": [60, back.n, live.n]},
-    index=["Test, last 60 days at training", "Backfill", "Live"]),
-    column_config={"Forecast": st.column_config.NumberColumn(format="%.2f"),
-                   "Persistence": st.column_config.NumberColumn(format="%.2f")}, width="stretch")
+    # ---------------------------------------------------------------- history
+    st.header("History")
+    days = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days")
+    start = pd.Timestamp(today - timedelta(days=days or 90))
+    p, o = pred[pred.index >= start], obs[obs.index >= start]
+    po = p[p["status"] == "ok"].reindex(pd.date_range(max(start, p.index.min()), p.index.max()))
+    fig = chart(380)
+    fig.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", line=dict(color=MEASURED, width=2)))
+    fig.add_trace(go.Scatter(x=po.index, y=po["prediction"], name="Forecast", line=dict(color=FORECAST, width=2)))
+    fig.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence",
+                             line=dict(color=PERSISTENCE, width=2, dash="dot")))
+    fig.update_yaxes(title_text="VWC (%)")
+    st.plotly_chart(fig, width="stretch")
+    st.caption("The measurement arrives two days after the forecast. Gaps: no forecast that day.")
 
-# ---------------------------------------------------------------- inputs
-st.header("Inputs")
-var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
-o = obs[obs.index >= start]
-fig = chart(260)
-if var == "precip":
-    fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
-else:
-    fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
-fig.update_layout(showlegend=False)
-fig.update_yaxes(title_text=FEATURES[var or "precip"])
-st.plotly_chart(fig, width="stretch")
+    # ---------------------------------------------------------------- error
+    st.header("Error")
+    s = metrics.scored(pred, obs)
+    e = s.reindex(pd.date_range(s.index.min(), s.index.max()))  # NaN on days without a forecast: the line breaks
+    fig = chart()
+    fig.add_trace(go.Scatter(x=e.index, y=e["err_model"], name="Forecast", line=dict(color=FORECAST, width=2)))
+    fig.add_trace(go.Scatter(x=e.index, y=e["err_persistence"], name="Persistence",
+                             line=dict(color=PERSISTENCE, width=2, dash="dot")))
+    fig.update_yaxes(title_text="Absolute error (pp)", rangemode="tozero")
+    st.plotly_chart(fig, width="stretch")
 
+    st.subheader("Model and baseline")
+    st.caption("Mean absolute error in percentage points. Lower is better.")
+    live, back = metrics.score(s, "live"), metrics.score(s, "backfill")
+    st.dataframe(pd.DataFrame(
+        {"Forecast": [champ.test_mae, back.mae_model, live.mae_model],
+         "Persistence": [champ.test_mae_persistence, back.mae_persistence, live.mae_persistence],
+         "Days": [60, back.n, live.n]},
+        index=["Test, last 60 days at training", "Backfill", "Live"]),
+        column_config={"Forecast": st.column_config.NumberColumn(format="%.2f"),
+                       "Persistence": st.column_config.NumberColumn(format="%.2f")}, width="stretch")
+
+    # ---------------------------------------------------------------- inputs
+    st.header("Inputs")
+    var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
+    o = obs[obs.index >= start]
+    fig = chart(260)
+    if var == "precip":
+        fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
+    else:
+        fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
+    fig.update_layout(showlegend=False)
+    fig.update_yaxes(title_text=FEATURES[var or "precip"])
+    st.plotly_chart(fig, width="stretch")
+
+
+
+with tab_map:
+    map_view(data)
 
 # ---------------------------------------------------------------- admin
 def is_admin() -> bool:
