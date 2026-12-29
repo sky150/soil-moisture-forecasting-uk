@@ -14,6 +14,7 @@ Layout (relative to STORAGE_URI):
     features/<version>/<station>/snapshot_date=<D>/features.parquet   feature table as built on day D
     features/latest.json                                              points to the newest snapshot
     issued/<version>/<station>/target_date=<d>.parquet                inference row frozen on the issue day
+    predictions/<version>/<station>/target_date=<d>.parquet           the forecast for d (or why there is none)
     logs/feed_probe.jsonl                                             arrival-time probe (throwaway)
 
 Snapshots (editorial E1): every rebuild writes a dated copy instead of replacing one object,
@@ -74,6 +75,13 @@ class FeatureStore:
 
     def _issued(self, target: date) -> str:
         return f"issued/{self.version}/{self.station}/target_date={target.isoformat()}.parquet"
+
+    def _prediction(self, target: date) -> str:
+        return f"predictions/{self.version}/{self.station}/target_date={target.isoformat()}.parquet"
+
+    @staticmethod
+    def _target_dates(paths: list[str]) -> list[date]:
+        return sorted(date.fromisoformat(p.split("target_date=", 1)[1][:10]) for p in paths if "target_date=" in p)
 
     def _read_or_none(self, rel: str) -> pd.DataFrame | None:
         return self.storage.read_parquet(rel) if self.storage.exists(rel) else None
@@ -163,6 +171,30 @@ class FeatureStore:
 
     def write_issued(self, target: date, row: pd.DataFrame) -> None:
         self.storage.write_parquet(self._issued(target), row)
+
+    def read_issued(self, target: date) -> pd.DataFrame:
+        return self.storage.read_parquet(self._issued(target))
+
+    def list_issued_dates(self) -> list[date]:
+        return self._target_dates(self.storage.list(f"issued/{self.version}/{self.station}"))
+
+    # ------------------------------------------------------------------ predictions
+    def read_prediction(self, target: date) -> pd.DataFrame | None:
+        return self._read_or_none(self._prediction(target))
+
+    def write_prediction(self, target: date, record: pd.DataFrame) -> None:
+        self.storage.write_parquet(self._prediction(target), record)
+
+    def read_predictions(self) -> pd.DataFrame | None:
+        """Every forecast record, one row per target date (for monitoring and the dashboard)."""
+        paths = [p for p in self.storage.list(f"predictions/{self.version}/{self.station}") if "target_date=" in p]
+        if not paths:
+            return None
+        return pd.concat([self.storage.read_parquet(p) for p in sorted(paths)]).sort_index()
+
+    def last_feature_update(self) -> dict | None:
+        """latest.json: when the feature pipeline last ran and which snapshot it wrote."""
+        return self.storage.read_json(self._latest) if self.storage.exists(self._latest) else None
 
     # ------------------------------------------------------------------ probe
     def append_probe(self, line: str) -> None:

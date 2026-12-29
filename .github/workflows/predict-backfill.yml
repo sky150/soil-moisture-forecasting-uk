@@ -1,0 +1,15 @@
+# Manual, once: forecast the rows frozen before inference existed (from 2026-10-31), with
+# today's champion. The records are marked mode = "backfill": they were not issued on the
+# day, but they give monitoring a history. Days that already have a record are skipped.
+name: predict-backfill
+
+on:
+  workflow_dispatch:
+
+jobs:
+  backfill:
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      module: inference
+      command: backfill
+    secrets: inherit

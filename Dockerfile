@@ -1,4 +1,4 @@
-# Image that runs the feature and training pipelines. GitHub Actions runs the scheduled jobs
+# Image that runs the feature, training and inference pipelines. GitHub Actions runs the scheduled jobs
 # inside this image, so what is tested and graded is what runs in production.
 FROM python:3.13-slim
 

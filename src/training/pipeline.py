@@ -22,8 +22,6 @@ on the run and on the registered model.
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
 from datetime import date, datetime, timezone
 from typing import Literal
 
@@ -31,6 +29,7 @@ import pandas as pd
 
 from common.config import Config, Training
 from common.features import LABEL
+from common.runinfo import git_sha, github_run_url, in_github_actions
 from common.store import FeatureStore, SnapshotNotFound
 from training import models
 from training.metrics import Scores, rain_in_gap, score
@@ -42,28 +41,6 @@ from training.variants import PERSISTENCE, VARIANTS
 SplitMode = Literal["moving", "fixed"]
 
 log = logging.getLogger(__name__)
-
-
-def git_sha() -> str:
-    """Commit of the code that trains. Actions sets GITHUB_SHA; the Docker image has no .git."""
-    if sha := os.environ.get("GITHUB_SHA"):
-        return sha
-    try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def in_github_actions() -> bool:
-    return os.environ.get("GITHUB_ACTIONS") == "true"
-
-
-def github_run_url() -> str:
-    """Link to the Actions run that trains, or "" outside Actions (editorial E4)."""
-    if not (run_id := os.environ.get("GITHUB_RUN_ID")):
-        return ""
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-    return f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{run_id}"
 
 
 def last_completed_snapshot(fs: FeatureStore, today: date) -> date:

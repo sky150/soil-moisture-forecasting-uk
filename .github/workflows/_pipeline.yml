@@ -11,7 +11,7 @@ on:
     inputs:
       module:
         type: string
-        default: features      # python -m <module>: features or training
+        default: features      # python -m <module>: features, training or inference
       command:
         type: string
         required: true
@@ -48,10 +48,10 @@ jobs:
             *) echo "::error::Set the repository variable STORAGE_URI to gs://<bucket>/soil-moisture"; exit 1 ;;
           esac
 
-      - name: Require DagsHub MLflow for training
+      - name: Require DagsHub MLflow for training and inference
         # Without it MLflow would write to a local mlflow.db inside the container,
         # which is deleted when the job ends: the run would be lost without an error.
-        if: inputs.module == 'training'
+        if: inputs.module != 'features'
         run: |
           case "$MLFLOW_TRACKING_URI" in
             https://*) ;;

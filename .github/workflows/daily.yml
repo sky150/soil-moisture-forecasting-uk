@@ -1,4 +1,5 @@
-# Daily feature pipeline (editorial B2): store today's forecast, then ingest and freeze.
+# Daily pipeline: store today's forecast, ingest and freeze tomorrow's row (editorial B2),
+# then forecast it with the champion (MS4 inference).
 #
 # A row is frozen only when yesterday's observation AND today's forecast snapshot are
 # both stored, so the two steps must run in this order; `needs:` guarantees it. Two
@@ -30,4 +31,15 @@ jobs:
     uses: ./.github/workflows/_pipeline.yml
     with:
       command: ingest
+    secrets: inherit
+
+  predict:
+    needs: ingest
+    # Run even if the ingest failed: a row frozen by an earlier run today can still be
+    # forecast; without a frozen row the job records "no_frozen_row" and the reason.
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/_pipeline.yml
+    with:
+      module: inference
+      command: predict
     secrets: inherit

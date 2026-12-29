@@ -32,11 +32,14 @@ class Champion:
     variant: str
     train_end: date | None  # last training target date; None for versions registered before the tag existed
     model: lgb.Booster
+    tags: dict[str, str]    # registry tags of the version: git_sha, github_run_url, snapshot_date, ...
 
 
 class Tracker:
-    def __init__(self, experiment: str, model_name: str):
-        mlflow.set_experiment(experiment)
+    def __init__(self, experiment: str | None, model_name: str):
+        """experiment=None: registry access only (inference), no experiment is created or selected."""
+        if experiment is not None:
+            mlflow.set_experiment(experiment)
         self.model_name = model_name
         self.client = MlflowClient()
 
@@ -83,7 +86,7 @@ class Tracker:
         model = mlflow.lightgbm.load_model(f"models:/{self.model_name}@{CHAMPION}")
         train_end = version.tags.get("train_end")
         return Champion(str(version.version), version.tags.get("variant", "unknown"),
-                        date.fromisoformat(train_end) if train_end else None, model)
+                        date.fromisoformat(train_end) if train_end else None, model, dict(version.tags))
 
     def set_tags(self, tags: dict[str, str]) -> None:
         mlflow.set_tags(tags)
