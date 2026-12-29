@@ -13,8 +13,9 @@
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
 [COSMOS-UK](https://cosmos.ceh.ac.uk/) network, Balruddery (`BALRD`, Scotland). It ingests soil and weather
 observations every day, stores engineered features in a versioned Parquet feature store, and retrains a
-LightGBM model every week (MLflow on DagsHub, best model registered as `champion`). Showing forecasts next to the
-measurements that arrive afterwards follows in MS4.
+LightGBM model every week (MLflow on DagsHub, best model registered as `champion`). Every day the champion
+forecasts tomorrow's soil moisture from the feature row frozen that day. A dashboard that shows the forecasts next
+to the measurements that arrive afterwards follows in MS4.
 
 **Prediction target:** the daily mean volumetric water content `cosmos_vwc` (%).
 
@@ -48,6 +49,8 @@ uv run python -m features build-features       # rebuild the feature table
 uv run python -m training train                # train on the newest finished-day snapshot
 uv run python -m training train --snapshot 2026-11-29   # or pin a snapshot
 uv run python -m training train --split fixed  # reproduce MS3 (fixed windows, registry untouched)
+uv run python -m inference predict             # forecast tomorrow with the champion (the daily job)
+uv run python -m inference backfill            # once: forecast earlier frozen rows, marked "backfill"
 ```
 
 A local training run logs everything to MLflow but does not change the registry: the training code registers a champion
@@ -106,6 +109,7 @@ Neither API needs a key (Open-Meteo is free for non-commercial use up to 10,000 
   features/v1/<station>/snapshot_date=<D>/features.parquet   the feature store, one snapshot per day
   features/latest.json                                 points to the newest snapshot (path, sha256)
   issued/v1/<station>/target_date=<d>.parquet          inference row frozen on the issue day
+  predictions/v1/<station>/target_date=<d>.parquet     the forecast for d, or why there is none
   logs/feed_probe.jsonl                                arrival-time probe (MS2, workflow removed)
 ```
 
@@ -158,14 +162,33 @@ Limits: archive data for BALRD starts on 2024-02-05, so 2023 and early 2024 rows
 Archived values are reconstructed by Open-Meteo and may differ slightly from what an app showed on the day. Truly
 live, as-issued forecasts exist only from the day the `forecast-snapshot` job started (2026-10-30).
 
+## Inference
+
+On issue day D, `daily.yml` freezes the row for target d = D+1 and then forecasts it with
+`models:/soil-moisture-balrd@champion` ([`src/inference/pipeline.py`](src/inference/pipeline.py)). One record per target
+date goes to `predictions/`: the forecast, the persistence value, the model (registry version, variant, `git_sha`,
+training run) and the code and run that issued it.
+
+- **No frozen row** (e.g. COSMOS had not published D−1 by the last run of the day): no forecast. The record has status
+  `no_frozen_row` and the reason, read from that day's feature snapshot. Putting in an older observation instead would
+  shift every lag and rolling feature, inputs the model was never trained on.
+- **Reruns:** a forecast is never overwritten. A `no_frozen_row` record of today is replaced if a later run the same day
+  finds the row frozen. A run that crosses midnight still forecasts the row frozen the day before (the issue date comes
+  from the row, not the clock).
+- **Feature version:** inference refuses a champion trained on another feature version (registry tag
+  `feature_version`; champions registered before the tag existed were trained on v1).
+- **Backfill:** rows frozen before inference existed (from 2026-10-31) were forecast once with the champion of that
+  day and are marked `mode = backfill`, so they are never mixed up with forecasts issued on the day.
+
 ## Scheduled workflows
 
 | Workflow | When (UTC) | What |
 |---|---|---|
 | `ci.yml` | push, pull request | `uv sync --frozen`, `pytest`, `docker build` |
-| `daily.yml` | 10:45 and 13:30 (Cloud Scheduler); hourly 06:00–12:00 (GitHub cron, fallback) | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row |
+| `daily.yml` | 10:45 and 13:30 (Cloud Scheduler); hourly 06:00–12:00 (GitHub cron, fallback) | job 1 stores the live forecast as issued, then (`needs:`) job 2 re-fetches the last 7 days, upserts, rebuilds features and freezes the row, then job 3 forecasts it with the champion |
 | `train.yml` | Monday 14:00, manual | train all variants on the newest finished-day snapshot (moving windows), champion policy, DagsHub MLflow; manual runs can pin a snapshot, choose `fixed`, or reset the champion with a logged `reset_reason` |
 | `backfill.yml` | manual | full history + archived forecasts |
+| `predict-backfill.yml` | manual, once | forecasts the rows frozen before inference existed, marked `backfill` |
 
 Why an external trigger for `daily.yml`: the inference row of an issue day can only be frozen on that day, and GitHub
 started the scheduled runs about once a day at random times, or not at all (no run on 15.12.2026). Google Cloud
@@ -180,8 +203,8 @@ concurrency group, so two jobs never write at the same time.
 Storage in Actions: the repository variable `STORAGE_URI` must be `gs://<bucket>/soil-moisture` (jobs fail with a clear
 message otherwise), and the secret `GCP_SA_KEY` holds a service-account JSON with Storage Object Admin on the bucket.
 
-MLflow in Actions (training only): repository variables `MLFLOW_TRACKING_URI` (here `https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow`)
-and `MLFLOW_TRACKING_USERNAME`, secret `MLFLOW_TRACKING_PASSWORD` (DagsHub token). The training job fails if the URI is
+MLflow in Actions (training and inference): repository variables `MLFLOW_TRACKING_URI` (here `https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow`)
+and `MLFLOW_TRACKING_USERNAME`, secret `MLFLOW_TRACKING_PASSWORD` (DagsHub token). Training and inference fail if the URI is
 not set, because a run would otherwise go to a local file inside the container and be lost.
 
 ## Status
@@ -189,4 +212,5 @@ not set, because a run would otherwise go to a local file inside the container a
 - [x] MS1 proposal ([docs/proposal.pdf](docs/proposal.pdf))
 - [x] MS2 feature pipeline (this README, [docs/ms2_summary.pdf](docs/ms2_summary.pdf))
 - [x] MS3 training pipeline (LightGBM, MLflow on DagsHub, [docs/ms3_summary.pdf](docs/ms3_summary.pdf))
-- [ ] MS4 inference pipeline and Streamlit dashboard
+- [x] MS4 inference pipeline (`src/inference/`, job 3 of `daily.yml`)
+- [ ] MS4 Streamlit dashboard and monitoring

@@ -12,6 +12,11 @@ older observation would shift every lag and rolling feature, inputs the model wa
 trained on. A later run on the same issue day replaces such a record once the row is
 frozen; a forecast with status "ok" is never overwritten.
 
+The champion must have been trained on the feature version this pipeline reads (registry
+tag `feature_version`); otherwise inference refuses to predict instead of feeding a model
+rows it was not trained on. Versions registered before the tag existed were all trained
+on v1.
+
 Modes: "live" forecasts today's row (daily.yml, after the row is frozen). "backfill"
 forecasts rows frozen on earlier days with today's champion, once, so monitoring has a
 history; these records are marked as backfill and are not forecasts issued on the day.
@@ -39,6 +44,18 @@ class NoChampion(Exception):
     """The registry has no champion, so nothing can be forecast."""
 
 
+class FeatureVersionMismatch(Exception):
+    """The champion was trained on another feature version than the rows inference reads."""
+
+
+# Champions registered before the feature_version tag existed were all trained on this version.
+UNTAGGED_FEATURE_VERSION = "v1"
+
+
+def champion_feature_version(champion: Champion) -> str:
+    return champion.tags.get("feature_version", UNTAGGED_FEATURE_VERSION)
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -48,14 +65,15 @@ def why_not_frozen(fs: FeatureStore, issue_date: date, target: date) -> str:
     try:
         snap = fs.read_features(issue_date)
     except SnapshotNotFound:
-        return f"no feature snapshot on {issue_date}: the daily pipeline did not run that day"
+        # Not proof that nothing ran: dated snapshots only exist since 2026-11-29.
+        return f"no feature snapshot of {issue_date}, so the reason is not recorded"
     ts = pd.Timestamp(target)
     if ts not in snap.features.index:
         return f"the feature snapshot of {issue_date} has no row for {target}"
     row = snap.features.loc[ts]
     if not row["inference_ok"]:
         latest = target - timedelta(days=2)
-        return f"observation of {latest} not published by COSMOS (last feature update on {issue_date})"
+        return f"observation of {latest} was not available at the last feature run of {issue_date}"
     if pd.isna(row["precip_fc_gap_sum"]):
         return f"forecast snapshot of {issue_date} missing"
     return "row complete in the snapshot but not frozen"
@@ -64,15 +82,21 @@ def why_not_frozen(fs: FeatureStore, issue_date: date, target: date) -> str:
 class ChampionCache:
     """Loads the champion once per run, on first use (a day without a row needs no model)."""
 
-    def __init__(self, load: Callable[[], Champion | None]):
+    def __init__(self, load: Callable[[], Champion | None], feature_version: str):
         self._load = load
+        self.feature_version = feature_version
         self._champion: Champion | None = None
 
     def get(self) -> Champion:
         if self._champion is None:
-            self._champion = self._load()
-            if self._champion is None:
+            champion = self._load()
+            if champion is None:
                 raise NoChampion("The registry has no champion; run train.yml first")
+            if (trained_on := champion_feature_version(champion)) != self.feature_version:
+                raise FeatureVersionMismatch(
+                    f"Champion v{champion.version} was trained on features {trained_on}, inference reads "
+                    f"{self.feature_version}: train and promote a model on {self.feature_version} first")
+            self._champion = champion
         return self._champion
 
 
@@ -91,6 +115,7 @@ def _record(target: date, issue_date: date, mode: Mode, status: str, reason: str
         "model_version": [champion.version if champion else ""],
         "model_variant": [champion.variant if champion else ""],
         "model_git_sha": [tags.get("git_sha", "")],
+        "feature_version": [champion_feature_version(champion) if champion else ""],
         "model_run_url": [tags.get("github_run_url", "")],
         "predicted_at": [utc_now().isoformat()],
         "code_git_sha": [git_sha()],
@@ -127,9 +152,20 @@ def predict_day(fs: FeatureStore, champion: ChampionCache, model_name: str, issu
 
 
 def predict_today(fs: FeatureStore, champion: ChampionCache, model_name: str,
-                  today: date | None = None) -> pd.DataFrame | None:
-    """Daily run: forecast tomorrow from the row frozen today."""
-    return predict_day(fs, champion, model_name, today or utc_now().date(), "live")
+                  today: date | None = None) -> list[pd.DataFrame]:
+    """Daily run: forecast tomorrow from the row frozen today, plus any frozen row whose
+    target day has not passed and that has no forecast yet.
+
+    The second part covers a run that crosses midnight: ingest froze the row for its
+    tomorrow, and predict, starting after 00:00 UTC, would otherwise look a day further.
+    The issue date comes from the frozen row, not from this job's clock. Such a forecast
+    is still made before its target day is over, from the row frozen on the issue day.
+    """
+    today = today or utc_now().date()
+    open_targets = [t for t in fs.list_issued_dates() if today <= t <= today + timedelta(days=1)]
+    issue_dates = sorted({t - timedelta(days=1) for t in open_targets} | {today})
+    records = [predict_day(fs, champion, model_name, d, "live") for d in issue_dates]
+    return [r for r in records if r is not None]
 
 
 def backfill(fs: FeatureStore, champion: ChampionCache, model_name: str, today: date | None = None) -> int:

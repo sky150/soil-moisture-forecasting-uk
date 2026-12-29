@@ -118,6 +118,7 @@ def test_control_variant_is_logged_but_never_promoted(setup):
     champion = client.get_model_version_by_alias(cfg.training.model_name, "champion")
     assert champion.tags["variant"] != "lgbm_no_fc_since_2024"
     assert champion.tags["train_end"] == parent.data.params["train_end"]
+    assert champion.tags["feature_version"] == "v1"  # inference refuses a champion of another version
 
 
 def test_fixed_split_reproduces_ms3_without_touching_the_registry(setup):

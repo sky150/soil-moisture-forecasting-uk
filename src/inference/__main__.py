@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config()
     fs = FeatureStore(Storage(cfg.storage_uri), cfg.station.id, cfg.features.version)
     name = cfg.training.model_name
-    champion = pipeline.ChampionCache(Tracker(None, name).champion)
+    champion = pipeline.ChampionCache(Tracker(None, name).champion, fs.version)
     logging.info("Station %s, storage %s, model %s@champion", cfg.station.id, cfg.storage_uri, name)
 
     if args.command == "predict":

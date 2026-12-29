@@ -154,7 +154,7 @@ def train(cfg: Config, fs: FeatureStore, snapshot_date: date | None = None,
             version = tracker.promote(uris[v.name], {
                 "variant": v.name, "snapshot_date": snap.snapshot_date.isoformat(),
                 "snapshot_sha256": snap.sha256, "git_sha": git_sha(), "github_run_url": github_run_url(),
-                "split": mode,
+                "split": mode, "feature_version": fs.version,
                 "train_end": dates.train_end.isoformat(), "val_mae": f"{decision_mae(results, v.name):.4f}",
             })
             log.info("Registered %s version %s as champion (test MAE %.4f)", t.model_name, version, s.mae)
