@@ -26,7 +26,7 @@ so every feature uses observations dated `≤ d−2`.
 
 ## Architecture
 
-![FTI architecture](docs/architecture.svg)
+![FTI architecture](docs/architecture_v2.svg)
 
 Feature pipeline → feature store (versioned Parquet, GCS) → training pipeline (MS3) → inference + dashboard (MS4).
 
