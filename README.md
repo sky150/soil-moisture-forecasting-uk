@@ -4,6 +4,10 @@
 [![train](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml)
 [![ci](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/ci.yml)
 
+**MLflow on DagsHub:** [experiment runs](https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0) ·
+[model registry (`soil-moisture-balrd`, alias `champion`)](https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/models/soil-moisture-balrd) ·
+[DagsHub repository](https://dagshub.com/sky150/soil-moisture-forecasting-uk)
+
 > Live dashboard: _coming in MS4_ · Video pitch: _coming in MS4_
 
 This live ML system forecasts daily field-scale soil moisture at one agricultural station in the UK's
@@ -173,7 +177,7 @@ concurrency group, so two jobs never write at the same time.
 Storage in Actions: the repository variable `STORAGE_URI` must be `gs://<bucket>/soil-moisture` (jobs fail with a clear
 message otherwise), and the secret `GCP_SA_KEY` holds a service-account JSON with Storage Object Admin on the bucket.
 
-MLflow in Actions (training only): repository variables `MLFLOW_TRACKING_URI` (`https://dagshub.com/<user>/<repo>.mlflow`)
+MLflow in Actions (training only): repository variables `MLFLOW_TRACKING_URI` (here `https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow`)
 and `MLFLOW_TRACKING_USERNAME`, secret `MLFLOW_TRACKING_PASSWORD` (DagsHub token). The training job fails if the URI is
 not set, because a run would otherwise go to a local file inside the container and be lost.
 
