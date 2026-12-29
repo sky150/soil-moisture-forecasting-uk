@@ -5,19 +5,11 @@ production loader (bucket via FeatureStore) will return the same structure.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
-
-@dataclass(frozen=True)
-class Station:
-    id: str
-    name: str
-    latitude: float
-    longitude: float
-
 
 @dataclass(frozen=True)
 class Champion:
@@ -26,22 +18,17 @@ class Champion:
     variant: str
     git_sha: str
     run_url: str
-    feature_version: str
-    val_mae: float
-    val_mae_persistence: float
+    train_end: date
     test_mae: float
     test_mae_persistence: float
 
 
 @dataclass(frozen=True)
 class DashboardData:
-    station: Station
     predictions: pd.DataFrame   # index target_date: status, reason, prediction, persistence, mode, model_version
-    observations: pd.DataFrame  # index date: cosmos_vwc
-    climatology: pd.DataFrame   # index day_of_year: cosmos_vwc p05/p50/p95 (training years)
+    observations: pd.DataFrame  # index date: cosmos_vwc, precip, ta, rh, stp_tsoil20
     champion: Champion
     mock: bool = False
-    vwc_range: tuple[float, float, float] = field(default=(22.0, 36.0, 48.0))  # dry p10, median, wet p90
 
 
 def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
@@ -56,19 +43,13 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
     for i in range(1, len(days)):
         target = 34 + 8 * season[i]
         vwc[i] = vwc[i - 1] + 0.12 * (target - vwc[i - 1]) + 0.35 * rain[i] - 0.25 + rng.normal(0, 0.4)
-    obs = pd.DataFrame({"cosmos_vwc": vwc.round(1)}, index=days)
-
-    # Climatology band from the mock history (production: training years, same day of year +-15 days).
-    clim = {}
-    for var in ["cosmos_vwc"]:
-        s = obs[var]
-        rows = []
-        for d in range(1, 367):
-            near = s[np.abs(((s.index.day_of_year - d + 183) % 366) - 183) <= 15]
-            rows.append((d, near.quantile(0.05), near.quantile(0.5), near.quantile(0.95)))
-        c = pd.DataFrame(rows, columns=["day_of_year", f"{var}_p05", f"{var}_p50", f"{var}_p95"]).set_index("day_of_year")
-        clim[var] = c
-    climatology = pd.concat(clim.values(), axis=1)
+    obs = pd.DataFrame({
+        "cosmos_vwc": vwc.round(1),
+        "precip": rain.round(1),
+        "ta": (9 - 6 * season + rng.normal(0, 2.0, len(days))).round(1),
+        "rh": np.clip(80 + 8 * season + rng.normal(0, 5, len(days)), 40, 100).round(1),
+        "stp_tsoil20": (10 - 6 * season + rng.normal(0, 0.8, len(days))).round(1),
+    }, index=days)
 
     # Forecasts: backfill up to yesterday's target, live from today's; the real gaps of the system.
     targets = pd.date_range(date(2026, 10, 31), today + timedelta(days=1), name="target_date")
@@ -99,14 +80,10 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
                                               "model_version"]).set_index("target_date")
 
     return DashboardData(
-        station=Station("BALRD", "Balruddery", 56.482297, -3.1114881),
         predictions=predictions,
         observations=obs,
-        climatology=climatology,
         champion=Champion("soil-moisture-balrd", "2", "lgbm_with_fc", "b0486f0b67aee81c7b23c82446ac0303de9015e5",
-                          "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728", "v1",
-                          1.9159, 2.2510, 2.2031, 1.9283),
+                          "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728",
+                          date(2025, 10, 26), 2.2031, 1.9283),
         mock=True,
-        vwc_range=(float(obs["cosmos_vwc"].quantile(0.1)), float(obs["cosmos_vwc"].median()),
-                   float(obs["cosmos_vwc"].quantile(0.9))),
     )

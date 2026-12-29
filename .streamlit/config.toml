@@ -1,11 +1,5 @@
-# Dashboard theme: calm, scientific, light. Own colours (inspired by, not copied from, COSMOS-UK).
 [theme]
 base = "light"
-primaryColor = "#1b6b78"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f5f4"
-textColor = "#191919"
-font = "sans serif"
 
 [server]
 headless = true
