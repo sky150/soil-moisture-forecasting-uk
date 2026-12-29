@@ -74,8 +74,15 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   (#link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52503802613")[run `52503802613`]).
   `train.yml` had the same problem (on 15.12 it started on Tuesday, on 28.12 at 23:41), so a third job starts it on
   Monday at 14:00 UTC. Documented in `daily.yml` and the README (commit `c220a56`).
-  // TODO: list the target dates without a frozen row (issued/v1/BALRD/ in the bucket). From the run history
-  // these are probably 02.12, 03.12, 15.12 and 16.12, but I have not checked the bucket.
+
+  *Rows that were not frozen* (`issued/v1/BALRD/`), checked against the run logs. There are two reasons:
+  - *COSMOS published late* for 15.11, 16.11, 17.11, 23.11 and probably 07.12. On the issue day the forecast was
+    stored, but the observation of the day before was not there yet, so the row was incomplete and nothing was
+    issued (the missing-day rule). The feed probe (logs of the probe runs) still said "not present" at 21:00 UTC on
+    14, 15 and 16.11 and at 18:20 on 22.11. For 07.12 the only run was at 14:55, and the probe no longer ran then.
+    COSMOS has all these days now.
+  - *GitHub did not run on time* for 03.12 (the only run on 02.12 was at 00:45, before COSMOS publishes) and 16.12
+    (no run at all on 15.12). This is what Cloud Scheduler fixes.
 
 == Should
 
