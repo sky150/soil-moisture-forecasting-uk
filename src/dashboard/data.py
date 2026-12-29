@@ -6,13 +6,10 @@ production loader (bucket via FeatureStore) will return the same structure.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
-
-WEATHER = ["precip", "ta", "rh", "stp_tsoil20"]
-
 
 @dataclass(frozen=True)
 class Station:
@@ -37,21 +34,12 @@ class Champion:
 
 
 @dataclass(frozen=True)
-class Runs:
-    """Last successful run per pipeline (UTC)."""
-    daily: datetime
-    train: datetime
-    last_observation: date
-
-
-@dataclass(frozen=True)
 class DashboardData:
     station: Station
     predictions: pd.DataFrame   # index target_date: status, reason, prediction, persistence, mode, model_version
-    observations: pd.DataFrame  # index date: cosmos_vwc + WEATHER
-    climatology: pd.DataFrame   # index day_of_year: p05/p50/p95 per variable (training years)
+    observations: pd.DataFrame  # index date: cosmos_vwc
+    climatology: pd.DataFrame   # index day_of_year: cosmos_vwc p05/p50/p95 (training years)
     champion: Champion
-    runs: Runs
     mock: bool = False
     vwc_range: tuple[float, float, float] = field(default=(22.0, 36.0, 48.0))  # dry p10, median, wet p90
 
@@ -68,17 +56,11 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
     for i in range(1, len(days)):
         target = 34 + 8 * season[i]
         vwc[i] = vwc[i - 1] + 0.12 * (target - vwc[i - 1]) + 0.35 * rain[i] - 0.25 + rng.normal(0, 0.4)
-    obs = pd.DataFrame({
-        "cosmos_vwc": vwc.round(1),
-        "precip": rain.round(1),
-        "ta": (9 - 6 * season + rng.normal(0, 2.0, len(days))).round(1),
-        "rh": np.clip(80 + 8 * season + rng.normal(0, 5, len(days)), 40, 100).round(1),
-        "stp_tsoil20": (10 - 6 * season + rng.normal(0, 0.8, len(days))).round(1),
-    }, index=days)
+    obs = pd.DataFrame({"cosmos_vwc": vwc.round(1)}, index=days)
 
     # Climatology band from the mock history (production: training years, same day of year +-15 days).
     clim = {}
-    for var in ["cosmos_vwc", *WEATHER]:
+    for var in ["cosmos_vwc"]:
         s = obs[var]
         rows = []
         for d in range(1, 367):
@@ -124,9 +106,6 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
         champion=Champion("soil-moisture-balrd", "2", "lgbm_with_fc", "b0486f0b67aee81c7b23c82446ac0303de9015e5",
                           "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728", "v1",
                           1.9159, 2.2510, 2.2031, 1.9283),
-        runs=Runs(daily=datetime(2026, 12, 30, 10, 47, tzinfo=timezone.utc),
-                  train=datetime(2026, 12, 28, 23, 43, tzinfo=timezone.utc),
-                  last_observation=today - timedelta(days=1)),
         mock=True,
         vwc_range=(float(obs["cosmos_vwc"].quantile(0.1)), float(obs["cosmos_vwc"].median()),
                    float(obs["cosmos_vwc"].quantile(0.9))),

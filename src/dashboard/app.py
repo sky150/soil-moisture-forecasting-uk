@@ -2,12 +2,15 @@
 
     uv run --group dashboard streamlit run src/dashboard/app.py
 
-Design draft: runs on mock data (`dashboard.data.mock_data`). The production loader will
-read the same structure from the bucket.
+Public: tomorrow's forecast, the model in production, forecasts next to the measurements.
+Admin (password, env DASHBOARD_ADMIN_PASSWORD): monitoring against persistence and the
+days without a forecast. Runs on mock data until the bucket loader exists.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+import hmac
+import os
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -23,11 +26,8 @@ BRAND, BRAND_DARK = "#1b6b78", "#12343b"
 OBSERVED, FORECAST, PERSISTENCE = INK, "#f47230", "#9c9c9c"     # categorical: truth, model, baseline
 DRY, MID, WET = "#ec4647", "#efefef", "#257de0"                  # diverging soil-wetness pair, grey midpoint
 GOOD, WARNING, CRITICAL = "#0aac23", "#fbb315", "#dc3c3d"        # status, always with icon + label
-BAND = "rgba(37,125,224,0.10)"                                   # usual range (training years)
 REPO = "https://github.com/sky150/soil-moisture-forecasting-uk"
 MLFLOW = "https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow"
-LABELS = {"cosmos_vwc": ("Soil moisture", "%"), "precip": ("Rainfall", "mm"), "ta": ("Air temperature", "°C"),
-          "rh": ("Relative humidity", "%"), "stp_tsoil20": ("Soil temperature, 20 cm", "°C")}
 
 st.set_page_config(page_title="Soil moisture forecast · Balruddery", page_icon="🌱", layout="wide")
 st.markdown(f"""
@@ -110,11 +110,6 @@ def fmt_day(d) -> str:
     return pd.Timestamp(d).strftime("%a %-d %b")
 
 
-def age(ts: datetime, now: datetime) -> str:
-    h = (now - ts).total_seconds() / 3600
-    return f"{h:.0f} h ago" if h < 48 else f"{h / 24:.0f} days ago"
-
-
 # ---------------------------------------------------------------- data
 @st.cache_data(ttl=600)
 def load() -> DashboardData:
@@ -147,7 +142,7 @@ if data.mock:
                 'The layout is final; the data source is not connected yet.</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------------- overview
-c1, c2, c3 = st.columns([1.15, 1.1, 1.0], gap="medium")
+c1, c2 = st.columns([1.2, 1], gap="medium")
 
 with c1, st.container(border=True):
     label, colour = wetness_label(next_val, next_day.day_of_year, data)
@@ -176,159 +171,105 @@ with c1, st.container(border=True):
     st.caption("Bar: forecast · line: latest measurement · red = dry, grey = usual, blue = wet for BALRD.")
 
 with c2, st.container(border=True):
-    m = go.Figure(go.Scattermap(
-        lat=[data.station.latitude], lon=[data.station.longitude], mode="markers+text",
-        marker=dict(size=24, color=wetness_colour(next_val, dry, mid, wet)),
-        text=[f"{data.station.id} · {next_val:.1f} %"], textposition="middle right",
-        textfont=dict(size=13, color=INK),
-        hovertemplate=f"<b>{data.station.name}</b><br>Forecast {fmt_day(next_day)}: %{{customdata:.1f}} % VWC"
-                      "<extra></extra>", customdata=[next_val],
-    ))
-    m.update_layout(map=dict(style="carto-positron", center=dict(lat=55.2, lon=-3.6), zoom=3.55),
-                    height=300, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=SURFACE)
-    st.plotly_chart(m, width="stretch", config={"displayModeBar": False, "scrollZoom": False})
-    st.caption("One station forecast so far; the map is ready for more COSMOS-UK sites.")
-
-with c3, st.container(border=True):
-    run_age_h = (now - data.runs.daily).total_seconds() / 3600
-    obs_lag = (today - data.runs.last_observation).days
+    c = data.champion
+    st.markdown('<div class="kicker">Model in production</div>', unsafe_allow_html=True)
     st.markdown(
-        chip("good" if run_age_h < 30 else "critical", "Last successful daily run",
-             f"{data.runs.daily:%a %-d %b, %H:%M} UTC · {age(data.runs.daily, now)}")
-        + chip("good" if obs_lag <= 2 else "warning" if obs_lag <= 4 else "critical", "Latest COSMOS observation",
-               f"{fmt_day(data.runs.last_observation)} · {obs_lag} day{'s' if obs_lag != 1 else ''} old")
-        + chip("info", "Model in production",
-               f'v{data.champion.version} · {data.champion.variant} · '
-               f'<a href="{REPO}/commit/{data.champion.git_sha}">{data.champion.git_sha[:7]}</a>')
-        + chip("good" if (now - data.runs.train).days < 8 else "warning", "Last weekly retraining",
-               f"{data.runs.train:%a %-d %b, %H:%M} UTC · {age(data.runs.train, now)}"),
+        chip("info", "Registry", f"{c.model_name}@champion · version {c.version}")
+        + chip("info", "Variant", c.variant)
+        + chip("info", "Trained from commit", f'<a href="{REPO}/commit/{c.git_sha}">{c.git_sha[:7]}</a> · '
+                                              f'<a href="{c.run_url}">training run</a>'),
         unsafe_allow_html=True)
 
-# ---------------------------------------------------------------- tabs
-t_fc, t_perf, t_wx, t_sys = st.tabs(["Forecast vs. measurement", "Model performance", "Weather & drift",
-                                     "System status"])
+# ---------------------------------------------------------------- forecast vs measurement
+st.markdown("#### Forecast vs. measurement")
+days = st.segmented_control("Period", [30, 60, 90], default=60, format_func=lambda d: f"{d} days",
+                            key="fc_period", label_visibility="collapsed")
+start = pd.Timestamp(today - timedelta(days=days or 60))
+p = pred[pred.index >= start]
+o = obs[obs.index >= start]
+f = go.Figure()
+back = p[p["mode"] == "backfill"]
+if not back.empty:
+    f.add_vrect(x0=back.index.min() - pd.Timedelta(hours=12), x1=back.index.max() + pd.Timedelta(hours=12),
+                fillcolor="#f3f5f4", line_width=0, layer="below")
+    f.add_annotation(x=back.index.min(), y=1, yref="paper", xanchor="left", yanchor="top", showarrow=False,
+                     text="Backfill: forecast afterwards, not on the day", font=dict(size=11, color=MUTED))
+f.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", mode="lines",
+                       line=dict(color=OBSERVED, width=2), hovertemplate="%{y:.1f} %"))
+po = p[p["status"] == "ok"]
+f.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence (baseline)", mode="lines",
+                       line=dict(color=PERSISTENCE, width=2, dash="dot"), hovertemplate="%{y:.1f} %"))
+for mode, symbol, name in (("backfill", "circle-open", "Forecast (backfill)"), ("live", "circle", "Forecast (live)")):
+    pm = po[po["mode"] == mode]
+    if not pm.empty:  # one row per day, NaN where there is no forecast, so the line breaks there
+        pm = pm.reindex(pd.date_range(pm.index.min(), pm.index.max()))
+    f.add_trace(go.Scatter(x=pm.index, y=pm["prediction"], name=name, mode="lines+markers",
+                           line=dict(color=FORECAST, width=2), connectgaps=False,
+                           marker=dict(symbol=symbol, size=8, color=FORECAST, line=dict(width=2, color=FORECAST)),
+                           hovertemplate="%{y:.1f} %"))
+gaps = p[p["status"] != "ok"]
+if not gaps.empty:
+    y0 = float(np.nanmin([o["cosmos_vwc"].min(), po["prediction"].min()])) - 1.2
+    f.add_trace(go.Scatter(x=gaps.index, y=[y0] * len(gaps), name="No forecast", mode="markers",
+                           marker=dict(symbol="x-thin", size=10, line=dict(width=2, color=MUTED)),
+                           customdata=gaps["reason"], hovertemplate="no forecast: %{customdata}"))
+f.add_annotation(x=next_day, y=next_val, text=f"<b>{next_val:.1f} %</b>", showarrow=True, arrowhead=0, ax=28,
+                 ay=-26, font=dict(color=INK, size=13), arrowcolor=MUTED)
+f.update_yaxes(title_text="Soil moisture (VWC, %)", title_font=dict(size=12, color=MUTED))
+st.plotly_chart(style(f, data, height=420), width="stretch")
+st.caption("A forecast is issued on day D with data up to D−1 for D+1. The measurement for D+1 arrives about "
+           "two days later. Without a measurement of D−1 there is no forecast (marked ✕, hover for the reason).")
+# ---------------------------------------------------------------- admin
+def is_admin() -> bool:
+    """Admin view only with ?admin in the URL and the password from DASHBOARD_ADMIN_PASSWORD."""
+    secret = os.environ.get("DASHBOARD_ADMIN_PASSWORD", "")
+    if "admin" not in st.query_params or not secret:
+        return False
+    given = st.text_input("Admin password", type="password")
+    return bool(given) and hmac.compare_digest(given, secret)
 
-with t_fc:
-    days = st.segmented_control("Period", [30, 60, 90], default=60, format_func=lambda d: f"{d} days",
-                                key="fc_period", label_visibility="collapsed")
-    start = pd.Timestamp(today - timedelta(days=days or 60))
-    p = pred[pred.index >= start]
-    o = obs[obs.index >= start]
-    f = go.Figure()
-    back = p[p["mode"] == "backfill"]
-    if not back.empty:
-        f.add_vrect(x0=back.index.min() - pd.Timedelta(hours=12), x1=back.index.max() + pd.Timedelta(hours=12),
-                    fillcolor="#f3f5f4", line_width=0, layer="below")
-        f.add_annotation(x=back.index.min(), y=1, yref="paper", xanchor="left", yanchor="top", showarrow=False,
-                         text="Backfill: forecast afterwards, not on the day", font=dict(size=11, color=MUTED))
-    f.add_trace(go.Scatter(x=o.index, y=o["cosmos_vwc"], name="Measured", mode="lines",
-                           line=dict(color=OBSERVED, width=2), hovertemplate="%{y:.1f} %"))
-    po = p[p["status"] == "ok"]
-    f.add_trace(go.Scatter(x=po.index, y=po["persistence"], name="Persistence (baseline)", mode="lines",
-                           line=dict(color=PERSISTENCE, width=2, dash="dot"), hovertemplate="%{y:.1f} %"))
-    for mode, symbol, name in (("backfill", "circle-open", "Forecast (backfill)"), ("live", "circle", "Forecast (live)")):
-        pm = po[po["mode"] == mode]
-        if not pm.empty:  # one row per day, NaN where there is no forecast, so the line breaks there
-            pm = pm.reindex(pd.date_range(pm.index.min(), pm.index.max()))
-        f.add_trace(go.Scatter(x=pm.index, y=pm["prediction"], name=name, mode="lines+markers",
-                               line=dict(color=FORECAST, width=2), connectgaps=False,
-                               marker=dict(symbol=symbol, size=8, color=FORECAST, line=dict(width=2, color=FORECAST)),
-                               hovertemplate="%{y:.1f} %"))
-    gaps = p[p["status"] != "ok"]
-    if not gaps.empty:
-        y0 = float(np.nanmin([o["cosmos_vwc"].min(), po["prediction"].min()])) - 1.2
-        f.add_trace(go.Scatter(x=gaps.index, y=[y0] * len(gaps), name="No forecast", mode="markers",
-                               marker=dict(symbol="x-thin", size=10, line=dict(width=2, color=MUTED)),
-                               customdata=gaps["reason"], hovertemplate="no forecast: %{customdata}"))
-    f.add_annotation(x=next_day, y=next_val, text=f"<b>{next_val:.1f} %</b>", showarrow=True, arrowhead=0, ax=28,
-                     ay=-26, font=dict(color=INK, size=13), arrowcolor=MUTED)
-    f.update_yaxes(title_text="Soil moisture (VWC, %)", title_font=dict(size=12, color=MUTED))
-    st.plotly_chart(style(f, data, height=420), width="stretch")
-    st.caption("A forecast is issued on day D with data up to D−1 for D+1. The measurement for D+1 arrives about "
-               "two days later. Without a measurement of D−1 there is no forecast (marked ✕, hover for the reason).")
-    with st.expander(f"Days without a forecast ({len(gaps)} in this period)"):
-        st.dataframe(gaps[["reason"]].rename_axis("Target day").rename(columns={"reason": "Reason"}),
-                     width="stretch")
 
-with t_perf:
-    s = metrics.scored(pred, obs)
-    live, back = metrics.score(s, "live"), metrics.score(s, "backfill")
-    cols = st.columns(4)
-    for col, (title, sc) in zip(cols[:2], (("Live forecasts", live), ("Backfill forecasts", back))):
-        with col, st.container(border=True):
-            st.markdown(f'<div class="kicker">{title} · {sc.n} scored day{"s" if sc.n != 1 else ""}</div>',
-                        unsafe_allow_html=True)
-            if sc.n:
-                st.metric("MAE model", f"{sc.mae_model:.2f} pp",
-                          delta=f"{sc.mae_model - sc.mae_persistence:+.2f} vs persistence", delta_color="inverse")
-            else:
-                st.metric("MAE model", "–", help="Scored once the measurement of the target day arrives.")
-    with cols[2], st.container(border=True):
-        sk = back.skill if live.n < 7 else live.skill
-        state = "good" if sk >= 0.10 else "warning" if sk > 0 else "critical"
-        st.markdown('<div class="kicker">Skill vs. persistence</div>', unsafe_allow_html=True)
-        st.metric("Lower MAE than persistence", f"{sk:+.0%}", help="Target from the proposal: at least 10 % lower.")
-        st.markdown(chip(state, "Target ≥ 10 %", "met" if state == "good" else "not met"), unsafe_allow_html=True)
-    with cols[3], st.container(border=True):
-        st.markdown('<div class="kicker">At training (run B)</div>', unsafe_allow_html=True)
-        c = data.champion
-        st.markdown(f"Validation MAE **{c.val_mae:.2f}** vs {c.val_mae_persistence:.2f}  \n"
-                    f"Test MAE (last 60 days) **{c.test_mae:.2f}** vs {c.test_mae_persistence:.2f}")
-        st.caption("pp = percentage points of VWC")
-    r = metrics.rolling_mae(s, 14)
-    g = go.Figure()
-    g.add_trace(go.Scatter(x=r.index, y=r["err_model"], name="Model", line=dict(color=FORECAST, width=2),
-                           hovertemplate="%{y:.2f} pp"))
-    g.add_trace(go.Scatter(x=r.index, y=r["err_persistence"], name="Persistence", line=dict(color=PERSISTENCE,
-                           width=2, dash="dot"), hovertemplate="%{y:.2f} pp"))
-    g.update_yaxes(title_text="MAE, last 14 scored days (pp)", title_font=dict(size=12, color=MUTED), rangemode="tozero")
-    st.plotly_chart(style(g, data, height=320, title="Rolling error: lower is better"), width="stretch")
-    st.caption("Live and backfill forecasts are scored separately in the tiles above. The rolling line uses both, "
-               "in time order; backfill forecasts were made afterwards by the current champion.")
+if is_admin():
+    st.divider()
+    st.markdown("### Admin: monitoring")
+    t_perf, t_sys = st.tabs(["Model performance", "Forecast availability"])
+    with t_perf:
+        s = metrics.scored(pred, obs)
+        live, back = metrics.score(s, "live"), metrics.score(s, "backfill")
+        cols = st.columns(4)
+        for col, (title, sc) in zip(cols[:2], (("Live forecasts", live), ("Backfill forecasts", back))):
+            with col, st.container(border=True):
+                st.markdown(f'<div class="kicker">{title} · {sc.n} scored day{"s" if sc.n != 1 else ""}</div>',
+                            unsafe_allow_html=True)
+                if sc.n:
+                    st.metric("MAE model", f"{sc.mae_model:.2f} pp",
+                              delta=f"{sc.mae_model - sc.mae_persistence:+.2f} vs persistence", delta_color="inverse")
+                else:
+                    st.metric("MAE model", "–", help="Scored once the measurement of the target day arrives.")
+        with cols[2], st.container(border=True):
+            sk = back.skill if live.n < 7 else live.skill
+            state = "good" if sk >= 0.10 else "warning" if sk > 0 else "critical"
+            st.markdown('<div class="kicker">Skill vs. persistence</div>', unsafe_allow_html=True)
+            st.metric("Lower MAE than persistence", f"{sk:+.0%}", help="Target from the proposal: at least 10 % lower.")
+            st.markdown(chip(state, "Target ≥ 10 %", "met" if state == "good" else "not met"), unsafe_allow_html=True)
+        with cols[3], st.container(border=True):
+            st.markdown('<div class="kicker">At training (run B)</div>', unsafe_allow_html=True)
+            c = data.champion
+            st.markdown(f"Validation MAE **{c.val_mae:.2f}** vs {c.val_mae_persistence:.2f}  \n"
+                        f"Test MAE (last 60 days) **{c.test_mae:.2f}** vs {c.test_mae_persistence:.2f}")
+            st.caption("pp = percentage points of VWC")
+        r = metrics.rolling_mae(s, 14)
+        g = go.Figure()
+        g.add_trace(go.Scatter(x=r.index, y=r["err_model"], name="Model", line=dict(color=FORECAST, width=2),
+                               hovertemplate="%{y:.2f} pp"))
+        g.add_trace(go.Scatter(x=r.index, y=r["err_persistence"], name="Persistence", line=dict(color=PERSISTENCE,
+                               width=2, dash="dot"), hovertemplate="%{y:.2f} pp"))
+        g.update_yaxes(title_text="MAE, last 14 scored days (pp)", title_font=dict(size=12, color=MUTED), rangemode="tozero")
+        st.plotly_chart(style(g, data, height=320, title="Rolling error: lower is better"), width="stretch")
+        st.caption("Live and backfill forecasts are scored separately in the tiles above. The rolling line uses both, "
+                   "in time order; backfill forecasts were made afterwards by the current champion.")
 
-with t_wx:
-    start = pd.Timestamp(today - timedelta(days=60))
-    o = obs[obs.index >= start]
-
-    def panel(var: str, height: int = 230) -> tuple[go.Figure, int]:
-        name, unit = LABELS[var]
-        clim = data.climatology.reindex(o.index.day_of_year)
-        lo, hi = clim[f"{var}_p05"].to_numpy(), clim[f"{var}_p95"].to_numpy()
-        fig = go.Figure()
-        if var == "precip":
-            fig.add_trace(go.Bar(x=o.index, y=o[var], name=name, marker=dict(color=WET, line=dict(width=0)),
-                                 hovertemplate=f"%{{y:.1f}} {unit}"))
-            outside = 0
-        else:
-            fig.add_trace(go.Scatter(x=o.index, y=hi, line=dict(width=0), hoverinfo="skip", showlegend=False))
-            fig.add_trace(go.Scatter(x=o.index, y=lo, line=dict(width=0), fill="tonexty", fillcolor=BAND,
-                                     name="Usual range (5–95 %)", hoverinfo="skip"))
-            fig.add_trace(go.Scatter(x=o.index, y=o[var], name=name, line=dict(color=INK, width=2),
-                                     hovertemplate=f"%{{y:.1f}} {unit}"))
-            last = o[var].tail(14).to_numpy()
-            outside = int(np.sum((last < lo[-14:]) | (last > hi[-14:])))
-        fig.update_layout(showlegend=False)
-        fig.update_yaxes(title_text=unit, title_font=dict(size=11, color=MUTED))
-        return style(fig, data, height=height, title=name), outside
-
-    fig, out = panel("cosmos_vwc", 260)
-    st.plotly_chart(fig, width="stretch")
-    st.caption("Shaded: the usual range for the time of year (5th–95th percentile of the training years, ±15 days).")
-    a, b = st.columns(2)
-    drift = {}
-    for col, var in zip([a, b, a, b], ["precip", "ta", "rh", "stp_tsoil20"]):
-        with col:
-            fig, out = panel(var)
-            st.plotly_chart(fig, width="stretch")
-            drift[var] = out
-    st.markdown("**Feature drift, last 14 days** (days outside the usual range)")
-    st.markdown("".join(
-        chip("good" if n <= 2 else "warning" if n <= 5 else "critical", LABELS[v][0], f"{n} of 14 days")
-        for v, n in drift.items() if v != "precip"), unsafe_allow_html=True)
-
-with t_sys:
-    left, right = st.columns([1.6, 1], gap="large")
-    with left:
+    with t_sys:
         st.markdown("**Forecast availability, last 60 days**")
         start = pd.Timestamp(today - timedelta(days=59))
         days_idx = pd.date_range(start, pd.Timestamp(today) + pd.Timedelta(days=1))
@@ -341,35 +282,16 @@ with t_sys:
             colorscale=[[0, WARNING], [0.33, WARNING], [0.34, "#c9ced3"], [0.66, "#c9ced3"], [0.67, GOOD], [1, GOOD]],
             zmin=0, zmax=2, showscale=False, hovertemplate="%{x|%a %-d %b}: %{customdata}<extra></extra>"))
         strip.update_layout(height=104, margin=dict(l=0, r=0, t=4, b=34), paper_bgcolor=SURFACE, plot_bgcolor=SURFACE)
-        strip.update_xaxes(showgrid=False, tickfont=dict(color=MUTED, size=11))
+        strip.update_xaxes(showgrid=False, tickfont=dict(color=MUTED, size=11), tickformat="%-d %b")
         st.plotly_chart(strip, width="stretch", config={"displayModeBar": False})
         st.markdown(chip("good", "Issued on the day", f"{int(np.sum(state == 2))} days")
                     + chip("info", "Backfill (forecast afterwards)", f"{int(np.sum(state == 1))} days")
                     + chip("warning", "No forecast: no frozen row", f"{int(np.sum(state == 0))} days"),
                     unsafe_allow_html=True)
-        st.markdown("**Missing measurements, last 30 days**")
-        recent = obs[obs.index >= pd.Timestamp(today - timedelta(days=30))]
-        miss = recent.isna().sum().rename("Missing days").to_frame()
-        miss.index = [LABELS[c][0] for c in miss.index]
-        st.dataframe(miss, width="stretch")
-    with right:
-        c = data.champion
-        st.markdown("**Model in production**")
-        st.markdown(
-            chip("info", "Registry", f"{c.model_name}@champion → version {c.version}")
-            + chip("info", "Variant", f"{c.variant} (COSMOS + rain forecast)")
-            + chip("info", "Trained from commit", f'<a href="{REPO}/commit/{c.git_sha}">{c.git_sha[:7]}</a>')
-            + chip("info", "Training run", f'<a href="{c.run_url}">Actions</a> · '
-                                           f'<a href="{MLFLOW}/#/models/{c.model_name}">MLflow registry</a>')
-            + chip("info", "Feature version", c.feature_version),
-            unsafe_allow_html=True)
-        st.markdown("**Schedule (UTC)**")
-        st.markdown("""
-| Job | When |
-|---|---|
-| Daily: forecast snapshot → ingest → predict | 10:45 and 13:30 (Cloud Scheduler) |
-| Weekly retraining + champion policy | Monday 14:00 |
-""")
+        gaps = pred[pred["status"] != "ok"]
+        table = gaps[["reason"]].rename(columns={"reason": "Reason"})
+        table.index = table.index.strftime("%a %-d %b %Y").rename("Target day")
+        st.dataframe(table, width="stretch")
 
 st.markdown(f"""
 <div class="foot">
