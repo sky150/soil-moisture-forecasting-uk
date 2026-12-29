@@ -1,0 +1,136 @@
+#set page(margin: 2cm)
+#set text(size: 10pt)
+#show link: underline
+
+= MS4 Summary - Soil Moisture Forecasting
+Natalie Sumbo Filipe - https://github.com/sky150/soil-moisture-forecasting-uk
+
+// TODO (MS4): inference pipeline, dashboard, monitoring, video pitch.
+
+= Response to MS3 reviews
+Every point of the editorial summary from 17.12.2026, in its order, with a status and the commits. Results come
+from these runs on GitHub Actions (MLflow on DagsHub):
+
+#table(
+  columns: (auto, auto, auto, auto),
+  align: left,
+  [*Run*], [*What*], [*Actions*], [*MLflow parent run*],
+  [A], [`split: fixed` (MS3 windows), 28.12.2026],
+  link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52401745180")[`52401745180`],
+  link("https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0/runs/0513c7657c4b4b6c9e1e80c63ab86c1a")[`0513c765…`],
+  [B], [`split: moving`, champion reset, 28.12.2026],
+  link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728")[`52402236728`],
+  link("https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0/runs/c520fe81d3f84372b763b9315be000c5")[`c520fe81…`],
+  [C], [weekly schedule, 28.12.2026],
+  link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52410463728")[`52410463728`],
+  link("https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0/runs/943add952f104a28b820a60b69b68011")[`943add95…`],
+)
+All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2026-12-27.
+
+== Must
+
+1. *A1 - The weekly retrain always sees the same data (also B1)* - *Changed* \
+  The windows are no longer fixed dates. With `training.split: moving` (`config/settings.yaml`) they are computed
+  from the snapshot (`moving_dates()` in `src/training/split.py`): test = the last 60 days up to the newest label,
+  validation = the 365 days before, training = everything from 2014 until then. Each newer snapshot moves all three
+  forward, so new labels reach the training set. The current champion is scored again on the same validation and
+  test rows in every run. I followed reviewer B's proposal and kept the MS3 split from reviewer A's: `--split fixed`
+  reproduces MS3 and never reads or changes the registry, because a newer champion has already seen 2025. Tests check
+  that a snapshot one week newer gives exactly 7 more training rows with the same window sizes
+  (`tests/test_training_domain.py`, `tests/test_training_pipeline.py`). The README now describes both splits
+  (commit `c04076d`).
+
+  *The frozen 2026 test result*, reported once before these months move into training (run A):
+  #table(
+    columns: (auto, auto, auto),
+    align: (left, right, right),
+    [*Model*], [*Validation 2025*], [*Test 2026-01-01 to 2026-10-01*],
+    [persistence], [2.2340], [2.1657],
+    [`lgbm_no_fc` (MS3 champion)], [2.1103], [1.9552],
+  )
+  The fixed split gives exactly the MS3 numbers. With the moving windows (run B), `lgbm_no_fc` trains on 4,128 rows
+  instead of 3,829 and `lgbm_with_fc` on 630 instead of 331.
+
+2. *B3 - The champion cannot be traced to a commit* - *Changed* \
+  *Correction of my MS3 summary:* I wrote that the champion came from Actions run `46303933509`. That is wrong. That run
+  logged "does not beat current champion" and registered nothing. Version 1 was trained on my laptop, and its
+  `git_sha` `177ee5c` was never pushed.
+  Fix: only a run inside GitHub Actions can register a champion now. A local run trains and logs its decision but
+  leaves the registry unchanged. A reset is a deliberate step with a reason: the `reset_reason` input of `train.yml`
+  removes the alias and logs the reason on the run and on the registered model (commit `c220a56`). I used it once
+  in run B ("Version 1 was trained locally; its git_sha is not on GitHub"). Run B registered `lgbm_with_fc` as
+  version 2 from commit `b0486f0` on `main`; the version's tags include the commit and the link to its Actions
+  run. The README has the real links next to the badges: the
+  #link("https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/experiments/0")[experiment] and the
+  #link("https://dagshub.com/sky150/soil-moisture-forecasting-uk.mlflow/#/models/soil-moisture-balrd")[model registry]
+  (commit `e8d6a90`).
+
+3. *E1 - The daily job that freezes the inference rows rarely starts* - *Changed* \
+  Google Cloud Scheduler (same project as the bucket) now starts `daily.yml` through the GitHub API
+  (`workflow_dispatch`) at 10:45 UTC, after yesterday's COSMOS record has arrived, and again at 13:30 UTC in case the
+  first run fails. A second run changes nothing, because a row is frozen only once. It uses a fine-grained token
+  limited to this repository. The GitHub cron stays as a fallback. The first scheduled run started at 10:45:03 UTC on
+  29.12.2026 and froze the row for 30.12
+  (#link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52503802613")[run `52503802613`]).
+  `train.yml` had the same problem (on 15.12 it started on Tuesday, on 28.12 at 23:41), so a third job starts it on
+  Monday at 14:00 UTC. Documented in `daily.yml` and the README (commit `c220a56`).
+  // TODO: list the target dates without a frozen row (issued/v1/BALRD/ in the bucket). From the run history
+  // these are probably 02.12, 03.12, 15.12 and 16.12, but I have not checked the bucket.
+
+== Should
+
+4. *B2 - A registry error looks like "no champion"* - *Changed* \
+  `Tracker.champion()` (`src/training/tracking.py`) first reads the registered model. It returns `None` only when the
+  model does not exist or has no `champion` alias. Every other error fails the run. I do not catch the error of
+  `get_model_version_by_alias`, because MLflow reports a missing alias with the general code
+  `INVALID_PARAMETER_VALUE`, which also covers other errors. Tests cover "no model", "no alias" and a simulated 503 on
+  both registry calls (commit `c04076d`).
+
+5. *E2 - The B1 experiment compares two things at once* - *Changed* \
+  New variant `lgbm_no_fc_since_2024`: the features of `lgbm_no_fc` (COSMOS only) on exactly the rows of
+  `lgbm_with_fc` (from 2024-02-05, when the forecast archive starts). Against `lgbm_with_fc` only the forecast
+  features differ. It is logged in every run but never promoted (commits `c04076d`, `d2e5333`).
+  #table(
+    columns: (auto, auto, auto),
+    align: (left, right, right),
+    [*Validation MAE*], [*Run A (fixed, 331 rows)*], [*Run B (moving, 630 rows)*],
+    [`lgbm_with_fc`], [2.5368], [1.9159],
+    [`lgbm_no_fc_since_2024`], [2.8662], [2.1447],
+    [`lgbm_no_fc` (all rows from 2014)], [2.1103], [2.0165],
+  )
+  On the same rows the forecast helps in both splits. In MS3, `lgbm_with_fc` lost against `lgbm_no_fc` because it
+  had 331 instead of 3,829 rows, not because of the forecast. With the moving windows it gets 2025 (a year with a
+  dry period) and wins on validation, so it is the champion now.
+
+== Could
+
+6. *E3 - Persistence on the test window* - *Changed* \
+  Every run logs `persistence_test_mae` on the same test rows as the champion (commit `c04076d`). For MS3 the
+  1.96 now has its reference: 2.17 (run A). In run B the new champion loses on the last 60 days: 2.2031 against
+  1.9283 for persistence. The test window was not used to decide (model selection rule). To understand it I split
+  the validation window by how wet the soil was, using validation data only
+  (`notebook/validation_by_wetness.py`, commit `e8d6a90`):
+  // TODO: numbers from a local rebuild of the features, which matches run B exactly for persistence and lgbm_no_fc
+  // and is 0.01-0.02 off for the two models on forecast rows. Before the PDF, run against the bucket:
+  //   uv run python notebook/validation_by_wetness.py 2026-12-27
+  #table(
+    columns: (auto, auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right, right),
+    [*Soil (validation, 122 days each)*], [*VWC (%)*], [*persistence*], [*`lgbm_no_fc`*], [*`lgbm_with_fc`*],
+    [*`lgbm_no_fc_since_2024`*],
+    [dry], [17-30], [2.13], [1.82], [1.61], [2.10],
+    [medium], [30-37], [2.23], [1.90], [1.87], [1.97],
+    [wet], [37-49], [2.39], [2.33], [2.23], [2.43],
+  )
+  The models gain most on dry days. On wet days they are only about as good as persistence. The test window
+  (27.10 to 25.12.2026) is wet winter, and persistence was unusually good there (1.93, lower than in any winter month of
+  validation). So the test result does not show that the model fails on new data. It shows a season where nothing
+  beats persistence by much, and only 60 days of it. I will watch it in MS4 monitoring.
+
+7. *E4 - Summary claims* - *Changed* \
+  Every result above names its run (table at the top), and every training run now logs the link to its Actions run
+  (MLflow parameter `github_run_url`, also a tag on each registered version; commit `c220a56`). In MS3 (B1) I wrote
+  that the policy promotes `lgbm_with_fc` automatically once it gets better. That was planned, not built: the windows
+  were fixed, so it could not happen. It is built now (A1), and in run B the policy chose `lgbm_with_fc`. The run on
+  the weekly schedule (run C) kept version 2 because the data and the result were the same (a tie keeps the
+  champion).
