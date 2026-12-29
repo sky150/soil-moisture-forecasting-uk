@@ -5,7 +5,69 @@
 = MS4 Summary - Soil Moisture Forecasting
 Natalie Sumbo Filipe - https://github.com/sky150/soil-moisture-forecasting-uk
 
-// TODO (MS4): inference pipeline, dashboard, monitoring, video pitch.
+= What changed in MS4
+Live dashboard: #link("https://soil-dashboard-177459890959.europe-west6.run.app")[soil-dashboard-177459890959.europe-west6.run.app]
+\ Video pitch: _link follows_ (also at the top of the README).
+
+The numbers in this part are from 29.12.2026.
+
+== Inference pipeline
+`python -m inference predict` (`src/inference/`) is job 3 of `daily.yml`, after the forecast snapshot and the
+ingest. It loads `models:/soil-moisture-balrd@champion` from the MLflow registry on DagsHub, reads the feature row
+frozen on the issue day (`issued/v1/BALRD/`) through the `FeatureStore` and writes one record per target day to
+`predictions/v1/BALRD/target_date=<d>.parquet`. The record holds the forecast, the persistence value, the model
+version, variant, `git_sha` and training run, the feature version, and the commit and Actions run of the inference
+code. A successful record is never overwritten. Inference stops if the champion was trained on another feature version
+than the store (commits `555ed1d`, `7b1ade0`; 13 tests in `tests/test_inference.py`).
+
+*A day without a frozen row* gets no forecast. Its record has the status `no_frozen_row` and the reason, for example
+"observation of 2026-12-26 was not available at the last feature run of 2026-12-27". This settles the open point of E1
+(below): I did not build a fallback, because an older observation would shift every lag and the persistence value by a
+day, and the model was not trained for that.
+
+*Backfill:* the frozen rows from before the inference pipeline existed were forecast once by the current champion
+(version 2) and are marked `backfill`
+(#link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52538259736")[run `52538259736`]):
+49 forecasts and 11 days without a row (the 11 days of E1). The first live forecast is for 30.12.2026: 38.97 % against
+36.8 % for persistence
+(#link("https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52538985944")[run `52538985944`]).
+
+== Dashboard
+A Streamlit app (`src/dashboard/`) on Google Cloud Run in `europe-west6`, the region of the bucket. It reads the
+forecast records, the observations and `features/latest.json` through the same `FeatureStore` as the pipelines, and it
+needs no MLflow access: the model version it shows comes from the record of the newest forecast, so it is the model
+that made that forecast. The service runs as the service account `soil-dashboard`, which can only read the bucket and
+has no key. `deploy/deploy_dashboard.sh` builds `deploy/dashboard/Dockerfile` with Cloud Build and deploys it; the
+image uses the same base and `uv.lock` as the pipeline image (commits `d91dd55`, `24f8b92`).
+
+The *Forecast* tab shows the newest forecast with the measurement, persistence and the model version, the forecasts
+next to the measurements of the last 30 to 365 days, and a drawn map of the field the probe measures (about 200 m
+around it), coloured by how much wetter or drier the soil is than usual for the time of year (median of the same time
+of year, ±15 days, in all years). The day row under the map and a Play button go through the last 90 days to tomorrow's forecast.
+
+*Deviation from the proposal:* the proposal planned a Docker Space on Hugging Face. Hugging Face now runs Docker Spaces
+only with a paid subscription (the API answered "402 Payment Required"). Cloud Run is in the same project as the bucket,
+which the course allows ("GCP/HuggingFace"), and it starts only when someone opens the page.
+
+== Monitoring
+The *Monitoring* tab compares each forecast with the measurement of its target day, which arrives about two days
+later. It shows:
+- *Error* against persistence (MAE, the difference in %, the scored days, a rolling MAE over 14 forecasts). Live and
+  backfill forecasts are scored separately.
+- *Data and pipeline:* the newest measurement, when the feature pipeline last ran, when the last forecast was written,
+  and how many of the last 30 target days have a forecast.
+- *Details:* the bias (mean of forecast minus measurement) and the inputs of the last 30 days against the same dates in
+  each earlier year (drift and missing days).
+
+*What it shows now:* no live forecast has been scored yet (the first is 30.12). The 48 scored backfill forecasts of the
+last 90 days have an MAE of 2.57 against 2.21 for persistence, 16 % worse. The bias is −2.46: the model forecasts too
+dry. The last 30 days were warmer than in any of the 12 earlier years (air temperature 6.2 °C, earlier years 2.6 to
+6.1 °C). So the success criterion of the proposal (at least 10 % better than persistence) is not met on this winter.
+This matches the test result of run B (E3). The warm December may explain part of it, but I have not shown that.
+
+== Code and tests
+94 tests (`uv run pytest`), 23 of them for inference and the dashboard. The pipelines run in the Docker image of MS3;
+the dashboard has its own image with the extra `dashboard` dependency group, pinned in `uv.lock`.
 
 = Response to MS3 reviews
 Every point of the editorial summary from 17.12.2026, in its order, with a status and the commits. Results come
@@ -94,8 +156,8 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   run of the issue day, there is still no forecast for that day. "No observation, no forecast" is a deliberate rule,
   but it limits availability. A fallback must not simply put in an older observation: every lag, rolling feature and
   the persistence value would shift by a day, so the model would get inputs it was not trained on. It needs either a
-  model trained and evaluated for the longer gap, or a forecast marked as a persistence fallback. I will decide this in
-  MS4, where the inference pipeline must say what happens on a day without a frozen row.
+  model trained and evaluated for the longer gap, or a forecast marked as a persistence fallback. Decided in MS4: no
+  fallback, the day gets a record with the reason (see Inference pipeline above).
 
 == Should
 
@@ -147,7 +209,7 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   (27.10 to 25.12.2026) is wet winter, and persistence was unusually good there (1.93, lower than in any winter month of
   validation). On this window the champion did lose to persistence. But 60 wet days are not enough to say how it does on
   new data in general. The wetness table offers a plausible explanation (on wet days the models are only about as good
-  as persistence), not a proof. I will watch it over more weeks in MS4 monitoring.
+  as persistence), not a proof. The dashboard now monitors it (see Monitoring above).
 
 7. *E4 - Summary claims* - *Changed* \
   Every result above names its run (table at the top), and every training run now logs the link to its Actions run
