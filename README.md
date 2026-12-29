@@ -1,7 +1,7 @@
 # Soil Moisture Forecasting (COSMOS-UK)
 
-<!-- TODO: replace "#" with the unlisted YouTube/SWITCHtube link (same as in the ILIAS submission) -->
-**[Video pitch (3 min)](#)** · **[Live dashboard](https://soil-dashboard-177459890959.europe-west6.run.app)**
+**[Live dashboard](https://soil-dashboard-177459890959.europe-west6.run.app)**
+**[Video pitch (3 min)](#)** 
 
 [![daily](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/daily.yml)
 [![train](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml/badge.svg)](https://github.com/sky150/soil-moisture-forecasting-uk/actions/workflows/train.yml)
