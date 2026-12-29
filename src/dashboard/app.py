@@ -3,12 +3,10 @@
     uv run --group dashboard streamlit run src/dashboard/app.py
 
 Reads the bucket through the FeatureStore (STORAGE_URI and credentials as for the pipelines).
-DASHBOARD_DATA=mock shows synthetic data instead. Admin section: open with ?admin and the
-password from env DASHBOARD_ADMIN_PASSWORD.
+DASHBOARD_DATA=mock shows synthetic data instead.
 """
 from __future__ import annotations
 
-import hmac
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -211,23 +209,6 @@ with tab_monitor:
     st.caption(f"Mean of the last 30 days ({obs.index.max() - pd.Timedelta(days=29):%d %b} to {obs.index.max():%d %b}) "
                "against the mean of the same dates in each earlier year. Outside the range of all earlier years "
                "means the model sees conditions it was rarely trained on.")
-
-# ---------------------------------------------------------------- admin
-def is_admin() -> bool:
-    secret = os.environ.get("DASHBOARD_ADMIN_PASSWORD", "")
-    if "admin" not in st.query_params or not secret:
-        return False
-    given = st.text_input("Admin password", type="password")
-    return bool(given) and hmac.compare_digest(given, secret)
-
-
-if is_admin():
-    st.header("Days without a forecast")
-    gaps = pred[pred["status"] != "ok"][["reason"]]
-    gaps.index = gaps.index.strftime("%Y-%m-%d")
-    st.dataframe(gaps.rename_axis("Target day").rename(columns={"reason": "Reason"}), width="stretch")
-    st.header("Forecasts")
-    st.dataframe(pred.sort_index(ascending=False), width="stretch")
 
 st.caption("Data: COSMOS-UK (UKCEH, Open Government Licence), Open-Meteo (CC BY 4.0). "
            "[Code](https://github.com/sky150/soil-moisture-forecasting-uk)")

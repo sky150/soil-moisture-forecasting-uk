@@ -1,6 +1,6 @@
 # Dashboard image for Google Cloud Run. Same base and lockfile as the pipeline image, plus the
 # "dashboard" dependency group. On Cloud Run the service runs as the read-only service account
-# soil-dashboard, so it needs no key: only STORAGE_URI (and optionally DASHBOARD_ADMIN_PASSWORD).
+# soil-dashboard, so it needs no key: only STORAGE_URI.
 # For a local test, pass a key as text in GCP_SA_KEY (see deploy/deploy_dashboard.sh).
 FROM python:3.13-slim
 
