@@ -117,17 +117,16 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   1.9283 for persistence. The test window was not used to decide (model selection rule). To understand it I split
   the validation window by how wet the soil was, using validation data only
   (`notebook/validation_by_wetness.py`, commit `e8d6a90`):
-  // TODO: numbers from a local rebuild of the features, which matches run B exactly for persistence and lgbm_no_fc
-  // and is 0.01-0.02 off for the two models on forecast rows. Before the PDF, run against the bucket:
-  //   uv run python notebook/validation_by_wetness.py 2026-12-27
+  // Numbers: uv run python notebook/validation_by_wetness.py 2026-12-27 (bucket snapshot of run B; the overall
+  // validation MAEs match run B exactly).
   #table(
     columns: (auto, auto, auto, auto, auto, auto),
     align: (left, right, right, right, right, right),
     [*Soil (validation, 122 days each)*], [*VWC (%)*], [*persistence*], [*`lgbm_no_fc`*], [*`lgbm_with_fc`*],
     [*`lgbm_no_fc_since_2024`*],
-    [dry], [17-30], [2.13], [1.82], [1.61], [2.10],
-    [medium], [30-37], [2.23], [1.90], [1.87], [1.97],
-    [wet], [37-49], [2.39], [2.33], [2.23], [2.43],
+    [dry], [17-30], [2.13], [1.82], [1.64], [2.11],
+    [medium], [30-37], [2.23], [1.90], [1.84], [1.91],
+    [wet], [37-49], [2.39], [2.33], [2.27], [2.41],
   )
   The models gain most on dry days. On wet days they are only about as good as persistence. The test window
   (27.10 to 25.12.2026) is wet winter, and persistence was unusually good there (1.93, lower than in any winter month of
