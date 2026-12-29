@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit.components.v1 as components
 from plotly.colors import sample_colorscale
 
 from dashboard.data import DashboardData
@@ -163,7 +162,7 @@ def map_view(data: DashboardData) -> None:
     ds = days(data)
     left, right = st.columns([2.4, 1], gap="large")
     with left:
-        components.html(field_html(ds), height=650)
+        st.iframe(field_html(ds), height=650)  # our own HTML, built from numbers
     with right:
         st.plotly_chart(locator(), width="stretch", config={"displayModeBar": False, "staticPlot": True})
         st.caption("Balruddery, near Dundee. The circle shows the field around the probe; the dashed outline "
