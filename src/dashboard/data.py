@@ -1,26 +1,29 @@
 """What the dashboard shows, as plain DataFrames, independent of where it comes from.
 
-`mock_data()` builds a clearly labelled synthetic dataset for the design draft. The
-production loader (bucket via FeatureStore) will return the same structure.
+`bucket_data(fs)` reads what the pipelines wrote (observations and forecast records) through
+the FeatureStore. `mock_data()` builds the same structure from synthetic numbers, for working
+on the layout without bucket access (env DASHBOARD_DATA=mock).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
+if TYPE_CHECKING:
+    from common.store import FeatureStore
+
 @dataclass(frozen=True)
 class Champion:
+    """The model that made the newest forecast, as recorded in that forecast record."""
     model_name: str
     version: str
     variant: str
     git_sha: str
     run_url: str
-    train_end: date
-    test_mae: float
-    test_mae_persistence: float
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,27 @@ def mock_data(today: date = date(2026, 12, 30)) -> DashboardData:
         predictions=predictions,
         observations=obs,
         champion=Champion("soil-moisture-balrd", "2", "lgbm_with_fc", "b0486f0b67aee81c7b23c82446ac0303de9015e5",
-                          "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728",
-                          date(2025, 10, 26), 2.2031, 1.9283),
+                          "https://github.com/sky150/soil-moisture-forecasting-uk/actions/runs/52402236728"),
         mock=True,
     )
+
+
+class NoData(Exception):
+    """The bucket has no observations or no forecast records yet."""
+
+
+def bucket_data(fs: FeatureStore) -> DashboardData:
+    """Observations and forecast records as the pipelines wrote them; the model from the newest forecast."""
+    obs, pred = fs.read_observations(), fs.read_predictions()
+    if obs is None or pred is None:
+        raise NoData("no observations or no forecast records in the bucket yet")
+    obs.index = pd.DatetimeIndex(obs.index)
+    pred.index = pd.DatetimeIndex(pred.index, name="target_date")
+    pred = pred.sort_index()
+    ok = pred[pred["status"] == "ok"]
+    if ok.empty:
+        raise NoData("no successful forecast in the bucket yet")
+    last = ok.iloc[-1]
+    champion = Champion(last["model_name"], str(last["model_version"]), last["model_variant"],
+                        last["model_git_sha"], last["model_run_url"])
+    return DashboardData(predictions=pred, observations=obs, champion=champion, mock=False)

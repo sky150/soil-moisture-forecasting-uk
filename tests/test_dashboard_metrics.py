@@ -31,6 +31,17 @@ def test_score_by_mode_and_skill():
     assert math.isnan(metrics.score(s.iloc[:0]).skill)
 
 
+def test_rolling_mae_uses_scored_rows_and_has_a_warm_up():
+    idx = pd.date_range("2026-12-01", periods=20)
+    s = pd.DataFrame({"err_model": range(20), "err_persistence": [2.0] * 20}, index=idx)
+    r = metrics.rolling_mae(s, window=14)
+    assert len(r) == 14  # days 7..20: the minimum is seven scored forecasts
+    assert r.index[0] == pd.Timestamp("2026-12-07")
+    assert r.iloc[0]["err_model"] == pytest.approx(3.0)
+    assert r.iloc[-1]["err_model"] == pytest.approx(12.5)
+    assert r["err_persistence"].eq(2.0).all()
+
+
 def test_mock_data_has_tomorrow_and_the_real_gaps():
     d = mock_data()
     assert (d.predictions["status"] == "no_frozen_row").sum() == 11
