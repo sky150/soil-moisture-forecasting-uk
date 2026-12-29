@@ -91,10 +91,6 @@ with tab_forecast:
         lineage += " · [Actions training run](%s)" % champ.run_url
     st.caption(lineage)
 
-    # ---------------------------------------------------------------- map
-    st.header("In the field")
-    map_view(data)
-
     # ---------------------------------------------------------------- history
     st.header("History")
     days = st.segmented_control("Range", [30, 90, 365], default=90, format_func=lambda d: f"{d} days")
@@ -110,18 +106,22 @@ with tab_forecast:
     st.plotly_chart(fig, width="stretch")
     st.caption("The measurement arrives two days after the forecast. Gaps: no forecast that day.")
 
+    # ---------------------------------------------------------------- map
+    st.header("In the field")
+    map_view(data)
+
     # ---------------------------------------------------------------- inputs
-    st.header("Inputs")
-    var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
-    o = obs[obs.index >= start]
-    fig = chart(260)
-    if var == "precip":
-        fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
-    else:
-        fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
-    fig.update_layout(showlegend=False)
-    fig.update_yaxes(title_text=FEATURES[var or "precip"])
-    st.plotly_chart(fig, width="stretch")
+    with st.expander("Inputs: rainfall, temperature, humidity, soil temperature"):
+        var = st.segmented_control("Measurement", list(FEATURES), default="precip", format_func=FEATURES.get)
+        o = obs[obs.index >= start]
+        fig = chart(260)
+        if var == "precip":
+            fig.add_trace(go.Bar(x=o.index, y=o[var], name=FEATURES[var], marker_color=MEASURED))
+        else:
+            fig.add_trace(go.Scatter(x=o.index, y=o[var], name=FEATURES[var], line=dict(color=MEASURED, width=2)))
+        fig.update_layout(showlegend=False)
+        fig.update_yaxes(title_text=FEATURES[var or "precip"])
+        st.plotly_chart(fig, width="stretch")
 
 
 
@@ -137,6 +137,14 @@ with tab_monitor:
     scored = metrics.scored(pred, obs)
     s = scored[scored.index >= start]  # the range selected above
     modes = [m for m in ("live", "backfill") if (s["mode"] == m).any()]
+    live_ok = ok[ok["mode"] == "live"]
+    if (scored["mode"] == "live").any():
+        live_note = ""
+    elif live_ok.empty:
+        live_note = "No live forecast has been issued yet."
+    else:
+        live_note = (f"No live forecast has been scored yet; the first is for {live_ok.index[0]:%d %b}, "
+                     "scored once that day's measurement arrives.")
     if not modes:
         st.info("No forecasts in this range have both a prediction and a measurement yet. "
                 "Measurements arrive about two days after a forecast is issued.")
@@ -146,13 +154,16 @@ with tab_monitor:
         mode = mode or modes[0]
         sm = s[s["mode"] == mode]
         current = metrics.score(sm)
-        c1, c2, c3, c4, c5 = st.columns(5)
+        if mode == "backfill":
+            st.caption(f"Backfill: forecasts made afterwards by the current model v{champ.version}, from the data "
+                       "frozen on each issue day. " + live_note)
+        c1, c2, c3, c4 = st.columns(4)
         c1.metric("Forecast MAE", f"{current.mae_model:.2f} pp")
         c2.metric("Persistence MAE", f"{current.mae_persistence:.2f} pp")
-        c3.metric("MAE improvement", f"{current.skill:.1%}")
-        c4.metric("Bias", f"{metrics.bias(sm):+.2f} pp", help="Mean of forecast minus measurement. "
-                  "Below zero: the model forecasts too dry.")
-        c5.metric("Scored days", current.n)
+        c3.metric("Compared with persistence",
+                  f"{abs(current.skill):.0%} {'better' if current.skill >= 0 else 'worse'}",
+                  help="Relative difference in MAE. The project target is at least 10 % better.")
+        c4.metric("Scored days", current.n)
 
         e = metrics.rolling_mae(sm, ROLLING_WINDOW)
         if e.empty:
@@ -181,8 +192,13 @@ with tab_monitor:
     c4.metric("Forecasts, last 30 days", f"{issued} of {recorded}")
     st.caption("A day has no forecast when the measurement it needs had not arrived at the issue day.")
 
-    # ---------------------------------------------------------------- drift
-    st.subheader("Inputs compared with earlier years")
+    # ---------------------------------------------------------------- details
+    st.subheader("Details")
+    if modes:
+        st.metric(f"Bias, {mode} forecasts", f"{metrics.bias(sm):+.2f} pp",
+                  help="Mean of forecast minus measurement over the range selected above. "
+                       "Below zero: the model forecasts too dry.")
+    st.markdown("**Inputs compared with earlier years**")
     drift = metrics.input_drift(obs, ["cosmos_vwc", *FEATURES], days=30)
     drift.index = [{"cosmos_vwc": "Soil moisture (%)", **FEATURES}[c] for c in drift.index]
     st.dataframe(
