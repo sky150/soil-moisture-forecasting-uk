@@ -1,0 +1,30 @@
+Snapshot 2026-12-27, validation 2025-10-27..2026-10-26 (n=365)
+Overall validation MAE:
+persistence              2.2510
+lgbm_no_fc               2.0165
+lgbm_with_fc             1.9159
+lgbm_no_fc_since_2024    2.1447 
+
+By wetness (vwc_latest terciles):
+              n  persistence  lgbm_no_fc  lgbm_with_fc  lgbm_no_fc_since_2024 vwc_latest
+vwc_latest                                                                              
+dry         122         2.13        1.82          1.64                   2.11      17-30
+medium      122         2.23        1.90          1.84                   1.91      30-37
+wet         121         2.39        2.33          2.27                   2.41      37-49 
+
+By month:
+              n  persistence  lgbm_no_fc  lgbm_with_fc  lgbm_no_fc_since_2024
+target_date                                                                  
+2025-10       5         1.86        1.92          1.23                   2.45
+2025-11      30         2.65        2.68          2.86                   2.99
+2025-12      31         2.36        1.83          1.88                   1.68
+2026-01      31         3.03        2.45          2.46                   2.26
+2026-02      28         2.34        2.83          2.64                   3.15
+2026-03      31         1.90        1.69          1.96                   1.75
+2026-04      30         1.73        2.21          1.60                   2.15
+2026-05      31         1.86        1.59          1.16                   1.58
+2026-06      30         2.42        1.92          2.23                   1.99
+2026-07      31         1.92        1.52          1.60                   2.55
+2026-08      31         2.26        1.61          1.25                   1.77
+2026-09      30         2.09        1.94          1.79                   1.82
+2026-10      26         2.56        2.06          1.72                   2.08

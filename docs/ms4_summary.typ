@@ -33,7 +33,8 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   The windows are no longer fixed dates. With `training.split: moving` (`config/settings.yaml`) they are computed
   from the snapshot (`moving_dates()` in `src/training/split.py`): test = the last 60 days up to the newest label,
   validation = the 365 days before, training = everything from 2014 until then. Each newer snapshot moves all three
-  forward, so new labels reach the training set. The current champion is scored again on the same validation and
+  forward: a new label enters the test window first, moves into validation after 60 days and into training after
+  about 425 days, so the training set grows by about 7 rows a week and no label stays unused. The current champion is scored again on the same validation and
   test rows in every run. I followed reviewer B's proposal and kept the MS3 split from reviewer A's: `--split fixed`
   reproduces MS3 and never reads or changes the registry, because a newer champion has already seen 2025. Tests check
   that a snapshot one week newer gives exactly 7 more training rows with the same window sizes
@@ -55,8 +56,10 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   *Correction of my MS3 summary:* I wrote that the champion came from Actions run `46303933509`. That is wrong. That run
   logged "does not beat current champion" and registered nothing. Version 1 was trained on my laptop, and its
   `git_sha` `177ee5c` was never pushed.
-  Fix: only a run inside GitHub Actions can register a champion now. A local run trains and logs its decision but
-  leaves the registry unchanged. A reset is a deliberate step with a reason: the `reset_reason` input of `train.yml`
+  Fix: the training code registers a champion only when it runs in GitHub Actions (it checks `GITHUB_ACTIONS`). A
+  local run trains and logs its decision but leaves the registry unchanged. This is a safeguard against registering
+  from my laptop by accident, not a security boundary: the variable can be set by hand, and anyone with the DagsHub
+  token could register a model directly. A reset is a deliberate step with a reason: the `reset_reason` input of `train.yml`
   removes the alias and logs the reason on the run and on the registered model (commit `c220a56`). I used it once
   in run B ("Version 1 was trained locally; its git_sha is not on GitHub"). Run B registered `lgbm_with_fc` as
   version 2 from commit `b0486f0` on `main`; the version's tags include the commit and the link to its Actions
@@ -84,6 +87,13 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   - *GitHub did not run on time* for 03.12 (the only run on 02.12 was at 00:45, before COSMOS publishes) and 16.12
     (no run at all on 15.12). This is what Cloud Scheduler fixes.
 
+  *Still open:* Cloud Scheduler fixes only the timing on GitHub. When COSMOS publishes the observation after the last
+  run of the issue day, there is still no forecast for that day. "No observation, no forecast" is a deliberate rule,
+  but it limits availability. A fallback must not simply put in an older observation: every lag, rolling feature and
+  the persistence value would shift by a day, so the model would get inputs it was not trained on. It needs either a
+  model trained and evaluated for the longer gap, or a forecast marked as a persistence fallback. I will decide this in
+  MS4, where the inference pipeline must say what happens on a day without a frozen row.
+
 == Should
 
 4. *B2 - A registry error looks like "no champion"* - *Changed* \
@@ -105,9 +115,11 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
     [`lgbm_no_fc_since_2024`], [2.8662], [2.1447],
     [`lgbm_no_fc` (all rows from 2014)], [2.1103], [2.0165],
   )
-  On the same rows the forecast helps in both splits. In MS3, `lgbm_with_fc` lost against `lgbm_no_fc` because it
-  had 331 instead of 3,829 rows, not because of the forecast. With the moving windows it gets 2025 (a year with a
-  dry period) and wins on validation, so it is the champion now.
+  On the same rows the forecast helps in both splits. In MS3, `lgbm_no_fc` beat `lgbm_with_fc` anyway. Its extra
+  advantage fits its larger and longer training set (3,829 rows from 2014, with dry years such as 2018 and 2022,
+  against 331 rows from 2024), but the experiment cannot tell whether the number of rows or the period caused it.
+  With the moving windows `lgbm_with_fc` also gets 2025 (a year with a dry period) and wins on validation, so it is
+  the champion now.
 
 == Could
 
@@ -116,13 +128,13 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   1.96 now has its reference: 2.17 (run A). In run B the new champion loses on the last 60 days: 2.2031 against
   1.9283 for persistence. The test window was not used to decide (model selection rule). To understand it I split
   the validation window by how wet the soil was, using validation data only
-  (`notebook/validation_by_wetness.py`, commit `e8d6a90`):
-  // Numbers: uv run python notebook/validation_by_wetness.py 2026-12-27 (bucket snapshot of run B; the overall
-  // validation MAEs match run B exactly).
+  (`notebook/validation_by_wetness.py`, commit `e8d6a90`). It ran on the bucket snapshot of run B (2026-12-27); its
+  overall validation MAEs match run B exactly, and the full output is in
+  `docs/validation_by_wetness_2026-12-27.txt`:
   #table(
     columns: (auto, auto, auto, auto, auto, auto),
     align: (left, right, right, right, right, right),
-    [*Soil (validation, 122 days each)*], [*VWC (%)*], [*persistence*], [*`lgbm_no_fc`*], [*`lgbm_with_fc`*],
+    [*Soil (validation, 122/122/121 days)*], [*VWC (%)*], [*persistence*], [*`lgbm_no_fc`*], [*`lgbm_with_fc`*],
     [*`lgbm_no_fc_since_2024`*],
     [dry], [17-30], [2.13], [1.82], [1.64], [2.11],
     [medium], [30-37], [2.23], [1.90], [1.84], [1.91],
@@ -130,8 +142,9 @@ All three trained on the code of commit `b0486f0` (`main`) and the snapshot of 2
   )
   The models gain most on dry days. On wet days they are only about as good as persistence. The test window
   (27.10 to 25.12.2026) is wet winter, and persistence was unusually good there (1.93, lower than in any winter month of
-  validation). So the test result does not show that the model fails on new data. It shows a season where nothing
-  beats persistence by much, and only 60 days of it. I will watch it in MS4 monitoring.
+  validation). On this window the champion did lose to persistence. But 60 wet days are not enough to say how it does on
+  new data in general. The wetness table offers a plausible explanation (on wet days the models are only about as good
+  as persistence), not a proof. I will watch it over more weeks in MS4 monitoring.
 
 7. *E4 - Summary claims* - *Changed* \
   Every result above names its run (table at the top), and every training run now logs the link to its Actions run

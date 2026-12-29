@@ -40,7 +40,8 @@ training:
   # moving (weekly retrain, editorial A1): the windows follow the snapshot. Test is the
   # last `test_days` calendar days up to the newest label, validation the `val_days` days
   # before, training everything from `train_start` until then. A newer snapshot moves
-  # all three forward, so new labels reach the training set.
+  # all three forward: a new label enters test first, validation after `test_days` and
+  # training after `test_days + val_days` (about 425 days).
   # fixed (MS3, reproducible): the dates under `fixed`. Evaluation only: never registers.
   split: moving
   train_start: 2014-01-01

@@ -50,8 +50,9 @@ uv run python -m training train --snapshot 2026-11-29   # or pin a snapshot
 uv run python -m training train --split fixed  # reproduce MS3 (fixed windows, registry untouched)
 ```
 
-A local training run logs everything to MLflow but never changes the registry: only `train.yml` in GitHub Actions
-registers a champion, so every champion comes from a pushed commit and links to its Actions run.
+A local training run logs everything to MLflow but does not change the registry: the training code registers a champion
+only when it runs in GitHub Actions (`GITHUB_ACTIONS=true`), so every champion comes from a pushed commit and links to
+its Actions run. This guards against accidental registration from a laptop; it is not a security boundary.
 
 ```bash
 uv run pytest                                  # tests, no network needed
@@ -129,7 +130,9 @@ and used by the feature, training and inference pipelines (no training–serving
 
 - `moving` (default, the weekly retrain): the windows follow the snapshot. Test = the last 60 calendar days up to
   the newest label, validation = the 365 days before, training = everything from 2014 (first observation
-  2014-05-16) until then. Each newer snapshot moves all three forward, so new labels reach training. The current
+  2014-05-16) until then. Each newer snapshot moves all three forward: a new label enters
+  the test window first, validation after 60 days and training after about 425 days (training grows by about 7 rows a
+  week). The current
   champion is re-scored on the same validation and test rows in every run.
 - `fixed` (MS3, `--split fixed`): train 2014–2024, validation 2025, test 2026-01-01 to 2026-10-01. Kept to reproduce
   the MS3 result. It never reads or changes the registry, because a champion trained on newer data has seen 2025.

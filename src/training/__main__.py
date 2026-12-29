@@ -5,7 +5,7 @@
     python -m training train --split fixed           # the MS3 windows, evaluation only
     python -m training train --reset-champion "why"  # GitHub Actions only: drop the alias first
 
-A run outside GitHub Actions never changes the registry (editorial B3).
+A run outside GitHub Actions does not change the registry (editorial B3; a safeguard, not a security boundary).
 """
 from __future__ import annotations
 

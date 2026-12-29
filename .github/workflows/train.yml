@@ -1,8 +1,8 @@
 # Training pipeline: newest finished-day snapshot -> all variants -> champion policy.
 # Runs and the registry are on DagsHub MLflow (repository variables MLFLOW_TRACKING_URI,
 # MLFLOW_TRACKING_USERNAME and the secret MLFLOW_TRACKING_PASSWORD).
-# Weekly: the windows follow the snapshot (split: moving), so each run adds a week of labels
-# to training. Manual runs can pin a snapshot or reproduce MS3 with split: fixed.
+# Weekly: the windows follow the snapshot (split: moving), so each run moves them forward by a
+# week (new labels enter the test window; training gains the oldest validation week). Manual runs can pin a snapshot or reproduce MS3 with split: fixed.
 name: train
 
 on:

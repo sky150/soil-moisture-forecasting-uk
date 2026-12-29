@@ -5,14 +5,16 @@ snapshot (date, path, sha256), the code version and the windows, so the run can 
 on the same bytes (editorial E1). The champion is chosen on the validation window only.
 
 Two splits (config `training.split`, or --split):
-- moving: the windows follow the snapshot (editorial A1), so each weekly retrain learns from
-  the newest labels. The current champion is re-scored on the same validation and test rows.
+- moving: the windows follow the snapshot (editorial A1). A new label enters the test window
+  first, then validation, then training (after test_days + val_days), so no label stays unused.
+  The current champion is re-scored on the same validation and test rows.
 - fixed:  the MS3 windows, to reproduce the MS3 result. Evaluation only: the registry is
   neither read nor changed, because a champion trained on newer data may have seen the
   fixed validation window.
 
-Only a run inside GitHub Actions registers a champion (editorial B3), so every champion
-comes from a pushed commit and has a run to point to. A local run trains, scores and
+The pipeline registers a champion only when GITHUB_ACTIONS is "true" (editorial B3), so every
+champion comes from a pushed commit and has a run to point to. This guards against accidental
+registration from a laptop; it is not a security boundary (the variable can be set by hand). A local run trains, scores and
 logs the decision, but leaves the registry unchanged. Resetting the champion is a
 deliberate step with a reason (--reset-champion, or reset_reason in train.yml), logged
 on the run and on the registered model.
